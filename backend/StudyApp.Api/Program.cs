@@ -47,19 +47,22 @@ builder.Services.AddSingleton<IFileStorageService, LocalFileStorageService>();
 
 // Switchable AI boundary: MockAiServiceClient for local dev vs HttpAiServiceClient for Python FastAPI
 var useMockAi = builder.Configuration.GetValue("AiService:UseMock", true);
-if (useMockAi)
-{
-    builder.Services.AddScoped<IAiServiceClient, MockAiServiceClient>();
-}
-else
+var mockExplanation = builder.Configuration.GetValue("AiService:MockExplanation", useMockAi);
+builder.Services.AddScoped<MockAiServiceClient>();
+if (!useMockAi || !mockExplanation)
 {
     var aiBaseUrl = builder.Configuration["AiService:BaseUrl"] ?? "http://localhost:8000";
-    builder.Services.AddHttpClient<IAiServiceClient, HttpAiServiceClient>(client =>
+    builder.Services.AddHttpClient<HttpAiServiceClient>(client =>
     {
         client.BaseAddress = new Uri(aiBaseUrl);
         client.Timeout = TimeSpan.FromMinutes(2);
     });
 }
+
+builder.Services.AddScoped<IAiServiceClient>(sp => mockExplanation
+    ? sp.GetRequiredService<MockAiServiceClient>() : sp.GetRequiredService<HttpAiServiceClient>());
+builder.Services.AddKeyedScoped<IAiServiceClient>("extraction", (sp, _) => useMockAi
+    ? sp.GetRequiredService<MockAiServiceClient>() : sp.GetRequiredService<HttpAiServiceClient>());
 
 // 4. CORS for React Vite frontend
 var allowedOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>()

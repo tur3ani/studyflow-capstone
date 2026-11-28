@@ -127,6 +127,9 @@ export function ReaderView({
   const [explainLanguage, setExplainLanguage] = useState<'ar' | 'en'>('ar');
   const [explainMode, setExplainMode] = useState<ExplainChunkRequest['mode']>('explain_concept');
   const [explainTerm, setExplainTerm] = useState('');
+  const [question, setQuestion] = useState('');
+  const [scope, setScope] = useState<'paragraph' | 'lecture'>('paragraph');
+  const explainRequest = useRef(0);
   const [explaining, setExplaining] = useState(false);
   const [explanationResult, setExplanationResult] = useState<ExplainChunkResponse | null>(null);
   const [aiGlossary, setAiGlossary] = useState<GlossaryEntry[]>([]);
@@ -312,10 +315,16 @@ export function ReaderView({
       chunk: DocumentChunkDto,
       lang: 'ar' | 'en',
       mode: ExplainChunkRequest['mode'],
-      term?: string
+      term?: string,
+      nextScope: 'paragraph' | 'lecture' = 'paragraph',
+      lectureQuestion?: string
     ) => {
       onSelectChunk(chunk);
       setManualComposeChunkId(null);
+      const seq = ++explainRequest.current;
+      setExplanationResult(null);
+      setScope(nextScope);
+      if (activeExplainChunkId !== chunk.id) setQuestion('');
       setActiveExplainChunkId(chunk.id);
       setExplainLanguage(lang);
       setExplainMode(mode);
@@ -326,10 +335,12 @@ export function ReaderView({
 
       try {
         const res = await api.explainChunk(chunk.id, {
+          scope: nextScope, question: nextScope === 'lecture' ? lectureQuestion : undefined,
           targetLanguage: lang,
           mode,
           selectedTerm: term?.trim() || undefined,
         });
+        if (explainRequest.current !== seq) return;
         setExplanationResult(res);
         setDraftTitle(res.suggestedNoteTitle);
         setDraftContent(res.explanation);
@@ -355,10 +366,10 @@ export function ReaderView({
       } catch (err) {
         onNotify(err instanceof Error ? err.message : 'Optional AI explanation failed.');
       } finally {
-        setExplaining(false);
+        if (explainRequest.current === seq) setExplaining(false);
       }
     },
-    [onSelectChunk, onNotify]
+    [onSelectChunk, onNotify, activeExplainChunkId]
   );
 
   const activeChunk = useMemo(
@@ -1149,7 +1160,7 @@ export function ReaderView({
                               </span>
                               {(
                                 [
-                                  ['explain_concept', 'Concept'],
+                                  ['explain_concept', 'Explain this paragraph'],
                                   ['explain_term', 'Term'],
                                   ['example', 'Example'],
                                   ['story_mode', 'Story 1-Line'],
@@ -1163,7 +1174,7 @@ export function ReaderView({
                                   }
                                   className="px-2.5 py-1 rounded-lg text-[11px] font-medium transition cursor-pointer"
                                   style={
-                                    explainMode === modeKey
+                                    scope === 'paragraph' && explainMode === modeKey
                                       ? { backgroundColor: 'var(--accent)', color: '#ffffff' }
                                       : {
                                           backgroundColor: 'var(--bg-surface)',
@@ -1184,7 +1195,7 @@ export function ReaderView({
                                     chunk,
                                     explainLanguage === 'ar' ? 'en' : 'ar',
                                     explainMode,
-                                    explainTerm
+                                    explainTerm, scope, question
                                   )
                                 }
                                 className="px-2 py-1 rounded-lg border text-[11px] font-medium cursor-pointer"
@@ -1207,6 +1218,22 @@ export function ReaderView({
                             </div>
                           </div>
 
+                          <div className="flex flex-wrap gap-2">
+                            <input aria-label="Optional lecture question" maxLength={1000} value={question}
+                              placeholder="Ask a question about this lecture (optional)"
+                              className="flex-1 rounded-lg border p-2 text-xs"
+                              onChange={(event) => setQuestion(event.target.value)} />
+                            <button type="button" className="rounded-lg border px-3 text-xs"
+                              onClick={() => void runExplain(chunk, explainLanguage, 'explain_concept', undefined, 'lecture', question)}>
+                              Explain using the lecture
+                            </button>
+                          </div>
+                          {explanationResult?.references?.map(ref => (
+                            <button type="button" key={ref.chunkId} className="mr-2 underline text-xs"
+                              onClick={() => onJumpToChunk(ref.chunkId)}>
+                              Source: page {ref.pageNumber}
+                            </button>
+                          ))}
                           {explaining ? (
                             <div
                               className="py-8 flex items-center justify-center gap-2 text-xs"
