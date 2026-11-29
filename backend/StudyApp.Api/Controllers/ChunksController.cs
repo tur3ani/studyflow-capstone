@@ -38,6 +38,21 @@ public sealed class ChunksController(AppDbContext db, IAiServiceClient aiService
             return NotFound(new { message = "Paragraph chunk not found in your projects." });
         }
 
+        if (request.Scope is not ("paragraph" or "lecture"))
+            return BadRequest(new { message = "Unknown explanation scope." });
+
+        var passages = new List<LecturePassage>();
+        if (request.Scope == "lecture")
+        {
+            if (aiService.ProviderMode == "mock")
+                return StatusCode(503, new { message = "Enable the Python explanation service for lecture search." });
+            passages = await db.DocumentChunks.AsNoTracking()
+                .Where(c => c.DocumentId == chunk.DocumentId && c.Document.Project.Workspace.OwnerId == userId
+                    && !c.NeedsOcr && c.Content != "")
+                .OrderBy(c => c.ChunkIndex)
+                .Select(c => new LecturePassage(c.Id, c.PageNumber, c.Content)).ToListAsync(ct);
+        }
+
         var pythonRequest = new PythonExplainChunkRequest(
             DocumentId: chunk.DocumentId,
             ChunkId: chunk.Id,
@@ -47,19 +62,31 @@ public sealed class ChunksController(AppDbContext db, IAiServiceClient aiService
             TargetLanguage: string.IsNullOrWhiteSpace(request.TargetLanguage) ? "ar" : request.TargetLanguage.Trim(),
             Mode: string.IsNullOrWhiteSpace(request.Mode) ? "explain_concept" : request.Mode.Trim(),
             SelectedTerm: request.SelectedTerm,
-            ExplanationRulesJson: chunk.Document.Project.ExplanationRulesJson);
+            ExplanationRulesJson: chunk.Document.Project.ExplanationRulesJson,
+            Scope: request.Scope, Question: request.Question, Passages: passages);
 
-        var aiResult = await aiService.ExplainChunkAsync(pythonRequest, ct);
+        PythonExplainChunkResponse aiResult;
+        try
+        {
+            aiResult = await aiService.ExplainChunkAsync(pythonRequest, ct);
+        }
+        catch (Exception ex) when (ex is HttpRequestException || (ex is TaskCanceledException && !ct.IsCancellationRequested))
+        {
+            return StatusCode(503, new { message = "Explanation service unavailable. Check the Python terminal and Gemini key." });
+        }
+        var cited = (aiResult.SourceChunkIds ?? []).ToHashSet();
+        var references = passages.Where(p => cited.Contains(p.ChunkId))
+            .Select(p => new PassageReference(p.ChunkId, p.PageNumber)).ToList();
 
         return Ok(new ExplainChunkResponse(
             DocumentId: chunk.DocumentId,
             ChunkId: chunk.Id,
-            SourcePageNumber: aiResult.SourcePageNumber > 0 ? aiResult.SourcePageNumber : chunk.PageNumber,
+            SourcePageNumber: chunk.PageNumber,
             Heading: chunk.Heading,
             TargetLanguage: pythonRequest.TargetLanguage,
             Explanation: aiResult.Explanation,
             KeyTerms: aiResult.KeyTerms,
             SuggestedNoteTitle: aiResult.SuggestedNoteTitle,
-            ProviderMode: aiService.ProviderMode));
+            ProviderMode: aiService.ProviderMode, References: references));
     }
 }

@@ -14,7 +14,7 @@ namespace StudyApp.Api.Controllers;
 public sealed class DocumentsController(
     AppDbContext db,
     IFileStorageService fileStorage,
-    IAiServiceClient aiService,
+    [FromKeyedServices("extraction")] IAiServiceClient aiService,
     ILogger<DocumentsController> logger) : ControllerBase
 {
     private static readonly HashSet<string> AllowedExtensions = new(StringComparer.OrdinalIgnoreCase)

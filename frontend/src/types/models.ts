@@ -76,6 +76,8 @@ export interface DocumentDetailDto {
 }
 
 export interface ExplainChunkRequest {
+  scope?: "paragraph" | "lecture";
+  question?: string;
   targetLanguage: 'ar' | 'en';
   mode: 'explain_concept' | 'explain_term' | 'example' | 'story_mode';
   selectedTerm?: string | null;
@@ -83,6 +85,7 @@ export interface ExplainChunkRequest {
 }
 
 export interface ExplainChunkResponse {
+  references?: { chunkId: string; pageNumber: number }[];
   documentId: string;
   chunkId: string;
   sourcePageNumber: number;

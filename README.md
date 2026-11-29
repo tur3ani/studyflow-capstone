@@ -63,13 +63,22 @@ Open `http://localhost:5173` in your browser.
 
 By default, `backend/StudyApp.Api/appsettings.Development.json` uses `"UseMock": true`, which extracts real text from uploaded PDFs via PdfPig and generates bilingual mock explanations so you can develop and demo immediately.
 
-When the AI team's FastAPI service is running (e.g. on `http://localhost:8000`), update `backend/StudyApp.Api/appsettings.Development.json`:
-```json
-{
-  "AiService": {
-    "UseMock": false,
-    "BaseUrl": "http://localhost:8000"
-  }
-}
+For the Reader Python service, keep local PDF extraction enabled. From the repository root, start Python in PowerShell (install dependencies once):
+
+```powershell
+py -3 -m venv ai-service/.venv
+.\ai-service\.venv\Scripts\python.exe -m pip install -r ai-service/requirements.txt
+.\ai-service\.venv\Scripts\python.exe -m uvicorn app:app --app-dir ai-service --host 127.0.0.1 --port 8000
 ```
-Share [docs/ai-service-contract.md](docs/ai-service-contract.md) with the AI team for exact FastAPI routes, `snake_case` JSON payloads, and Pydantic starter models.
+
+Set the Windows user environment variable `GEMINI_API_KEY` before opening the Python terminal. The first lecture search downloads `intfloat/multilingual-e5-small` from Hugging Face. Gemini receives the selected passage and, in lecture scope, the retrieved passages.
+
+In a second PowerShell terminal at the repository root:
+
+```powershell
+$env:AiService__UseMock = "true"
+$env:AiService__MockExplanation = "false"
+dotnet run --project backend/StudyApp.Api
+```
+
+Open a lecture in Reader, enable Guided Companion, then click Ask AI. Explain this paragraph uses the selected text. Explain using the lecture accepts an optional question and links to supporting passages. See [the contract](docs/ai-service-contract.md).

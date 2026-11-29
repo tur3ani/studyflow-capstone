@@ -112,3 +112,9 @@ PostgreSQL tables (`study_sessions`, `quiz_questions`, `quiz_attempts`, `calenda
 - `POST /v1/ai/generate-quiz` — Generate MCQs & written questions from studied chunks
 - `POST /v1/ai/review-answer` — Grade/give targeted feedback on written quiz or active-recall answers
 - `POST /v1/ai/embed` — Generate Multilingual E5-small vectors for cross-file RAG search
+
+## Reader implementation
+
+The Python app in `ai-service/app.py` implements Explain. The upload extractor remains in C# with `AiService:UseMock=true`. Set `AiService:MockExplanation=false` to enable Python for Explain independently. If the C# internal key is configured, set the same value in the Python process as `AI_INTERNAL_API_KEY`.
+
+Both Reader actions call `POST /api/chunks/{chunkId}/explain`. The optional `scope` defaults to `paragraph`. With `scope: lecture`, C# accepts an optional `question` and loads the authorized document's stored passages itself. The Python request adds `scope`, `question`, and `passages` (each with `chunk_id`, `page_number`, and `content`). Python ranks those passages locally, sends up to five to Gemini and checks returned quotations against the retrieved text. Its response adds `source_chunk_ids`. C# resolves those IDs to stored page numbers in the browser response's `references` array. An unsupported answer has empty references. This path uses in-memory similarity scoring without a vector database.

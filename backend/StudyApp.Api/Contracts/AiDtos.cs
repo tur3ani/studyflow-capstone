@@ -8,7 +8,9 @@ public sealed record ExplainChunkRequest(
     [MaxLength(16)] string TargetLanguage = "ar",
     [MaxLength(64)] string Mode = "explain_concept",
     [MaxLength(200)] string? SelectedTerm = null,
-    Guid? SessionId = null);
+    Guid? SessionId = null,
+    string Scope = "paragraph",
+    [MaxLength(1000)] string? Question = null);
 
 public sealed record ExplainChunkResponse(
     Guid DocumentId,
@@ -19,7 +21,11 @@ public sealed record ExplainChunkResponse(
     string Explanation,
     IReadOnlyList<string> KeyTerms,
     string SuggestedNoteTitle,
-    string ProviderMode);
+    string ProviderMode,
+    IReadOnlyList<PassageReference> References);
+
+public sealed record PassageReference(Guid ChunkId, int PageNumber);
+public sealed record LecturePassage(Guid ChunkId, int PageNumber, string Content);
 
 // --- C# Backend -> Python FastAPI AI Service ---
 
@@ -45,10 +51,14 @@ public sealed record PythonExplainChunkRequest(
     string TargetLanguage,
     string Mode,
     string? SelectedTerm,
-    string ExplanationRulesJson);
+    string ExplanationRulesJson,
+    string Scope,
+    string? Question,
+    IReadOnlyList<LecturePassage> Passages);
 
 public sealed record PythonExplainChunkResponse(
     string Explanation,
     IReadOnlyList<string> KeyTerms,
     string SuggestedNoteTitle,
-    int SourcePageNumber);
+    int SourcePageNumber,
+    IReadOnlyList<Guid>? SourceChunkIds = null);
