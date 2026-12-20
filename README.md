@@ -63,7 +63,27 @@ Open `http://localhost:5173` in your browser.
 
 By default, `backend/StudyApp.Api/appsettings.Development.json` uses `"UseMock": true`, which extracts real text from uploaded PDFs via PdfPig and generates bilingual mock explanations so you can develop and demo immediately.
 
-For the Reader Python service, keep local PDF extraction enabled. From the repository root, start Python in PowerShell (install dependencies once):
+### Hosted Gemini on Render
+
+From the repository root, run these PowerShell commands once per developer. Enter the team's HTTPS Render service URL and the internal token shared privately by the service owner. The token must match Render's `AI_INTERNAL_API_KEY`. Only Render needs the Gemini key.
+
+```powershell
+$project = 'backend/StudyApp.Api'
+dotnet user-secrets set 'AiService:BaseUrl' (Read-Host 'Render service URL including https://') --project $project
+$token = Read-Host 'Render internal token' -AsSecureString
+@{ 'AiService:InternalApiKey' = [System.Net.NetworkCredential]::new('', $token).Password } | ConvertTo-Json -Compress | dotnet user-secrets set --project $project
+dotnet user-secrets set 'AiService:UseMock' true --project $project
+dotnet user-secrets set 'AiService:MockExplanation' false --project $project
+dotnet run --project $project --launch-profile http
+```
+
+The Development profile loads these settings from your user account. Existing `AiService__...` environment variables override them. Keep `UseMock=true` for local PDF extraction because the Reader Python app only implements Explain. A service implementing both extraction and Explain can use `dotnet user-secrets set 'AiService:UseMock' false --project backend/StudyApp.Api`.
+
+With PostgreSQL and the frontend running, open a document in Reader, enable **Guided Companion**, and choose **Ask AI → Explain this paragraph**. In browser developer tools, confirm the Explain POST returns HTTP 200, a populated `explanation`, and `providerMode` equal to `python-fastapi`. For lecture scope, ask a question answered in the document and follow a supporting page reference. If Explain returns 503, check the Render request logs. A Python 403 means the internal tokens differ or the header is missing.
+
+### Local Python or mock explanations
+
+For local Python, start the service from the repository root (install dependencies once):
 
 ```powershell
 py -3 -m venv ai-service/.venv
@@ -78,7 +98,8 @@ In a second PowerShell terminal at the repository root:
 ```powershell
 $env:AiService__UseMock = "true"
 $env:AiService__MockExplanation = "false"
+$env:AiService__BaseUrl = "http://127.0.0.1:8000"
 dotnet run --project backend/StudyApp.Api
 ```
 
-Open a lecture in Reader, enable Guided Companion, then click Ask AI. Explain this paragraph uses the selected text. Explain using the lecture accepts an optional question and links to supporting passages. See [the contract](docs/ai-service-contract.md).
+To run in mock mode, set `$env:AiService__MockExplanation = "true"` and `$env:AiService__UseMock = "true"` in the backend terminal and restart the backend. Closing that terminal clears the session overrides. See [the AI contract](docs/ai-service-contract.md).
