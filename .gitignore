@@ -21,3 +21,8 @@ Thumbs.db
 
 ai-service/.venv/
 ai-service/__pycache__/
+
+
+
+# Keep my personal shortcut notes on my PC
+/shortcut.txt
