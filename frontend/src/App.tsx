@@ -16,9 +16,13 @@ import { CommandPalette } from './components/CommandPalette';
 import { DashboardHome } from './components/DashboardHome';
 import { NotesView } from './components/NotesView';
 import { ReaderView, type ReaderSplitMode, type SaveNotePayload } from './components/ReaderView';
+import { GuidedSessionBar } from './components/reader/GuidedSessionBar';
+import { GuidedSessionStart } from './components/reader/GuidedSessionStart';
+import { GuidedSessionWrapUp } from './components/reader/GuidedSessionWrapUp';
 import { SettingsView } from './components/SettingsView';
 import { Sidebar } from './components/Sidebar';
 import { TechniquesView } from './components/TechniquesView';
+import { useAiPreferences } from './context/AiPreferencesContext';
 import { useAuth } from './context/AuthContext';
 import { useTheme } from './context/ThemeContext';
 import type {
@@ -28,6 +32,7 @@ import type {
   HealthResponse,
   HelpLevel,
   InsightPointDto,
+  ParkedThoughtDto,
   ProjectSummaryDto,
   StudyNoteDto,
   StudySessionDto,
@@ -41,6 +46,7 @@ type LectureTab = 'reader' | 'notes' | 'techniques';
 export default function App() {
   const { user, loading: authLoading, updateProfile, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
+  const { canUseGuidedSessions, canUseAiExplain } = useAiPreferences();
 
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [dashboard, setDashboard] = useState<DashboardResponse | null>(null);
@@ -67,6 +73,8 @@ export default function App() {
   const [splitMode, setSplitMode] = useState<ReaderSplitMode>('none');
   const [pdfViewPage, setPdfViewPage] = useState<number>(1);
   const [focusedNoteId, setFocusedNoteId] = useState<string | null>(null);
+  const [skippedGuidedDocIds, setSkippedGuidedDocIds] = useState<Set<string>>(() => new Set());
+  const [wrapUpOpen, setWrapUpOpen] = useState(false);
 
   const [toast, setToast] = useState<{ text: string; tone: 'info' | 'error' } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -467,6 +475,102 @@ export default function App() {
     notify('Turning point saved to How I Learn');
   };
 
+  const activeGuidedSession = selectedDocument
+    ? (sessions.find(
+        (s) => s.documentId === selectedDocument.id && s.mode === 'guided' && s.status !== 'Completed'
+      ) ?? null)
+    : null;
+
+  const warmupPromptNote = selectedDocument
+    ? (notes.find(
+        (n) =>
+          n.documentId !== selectedDocument.id &&
+          (n.sourceType === 'GlossaryTerm' ||
+            n.sourceType === 'Manual' ||
+            n.sourceType === 'AiExplanationEdited')
+      ) ??
+      notes.find((n) => n.documentId === selectedDocument.id && n.sourceType !== 'Highlight') ??
+      null)
+    : null;
+
+  const handleStartGuidedSession = async (payload: {
+    plannedMinutes: number;
+    goal: string;
+    readingQuestion?: string;
+    warmupChunkId?: string;
+    warmupRecallText?: string;
+  }) => {
+    if (!selectedProjectId || !selectedDocument) return;
+    const created = await api.createSession({
+      projectId: selectedProjectId,
+      documentId: selectedDocument.id,
+      mode: 'guided',
+      goal: payload.goal,
+      plannedMinutes: payload.plannedMinutes,
+      readingQuestion: payload.readingQuestion,
+      warmupChunkId: payload.warmupChunkId,
+      warmupRecallText: payload.warmupRecallText,
+      lastChunkId: selectedChunkId ?? selectedDocument.chunks[0]?.id,
+    });
+    setSessions((prev) => [created, ...prev]);
+    setWrapUpOpen(false);
+    await refreshDashboard();
+    notify(`Started ${payload.plannedMinutes}m guided session`);
+  };
+
+  const handleUpdateGuidedSession = async (patch: {
+    readingQuestion?: string;
+    readingQuestionAnswer?: string;
+    parkedThoughts?: ParkedThoughtDto[];
+  }) => {
+    if (!activeGuidedSession) return;
+    const updated = await api.patchSession(activeGuidedSession.id, {
+      ...patch,
+      lastChunkId: selectedChunkId ?? undefined,
+    });
+    setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+    await refreshDashboard();
+  };
+
+  const handleCompleteGuidedSession = async (payload: {
+    recallText: string;
+    readingQuestionAnswer?: string;
+    parkedThoughts: ParkedThoughtDto[];
+    returnDate?: string;
+    returnCue?: string;
+  }) => {
+    if (!activeGuidedSession || !selectedProjectId || !selectedDocument) return;
+    const updated = await api.patchSession(activeGuidedSession.id, {
+      recallText: payload.recallText || undefined,
+      readingQuestionAnswer: payload.readingQuestionAnswer,
+      parkedThoughts: payload.parkedThoughts,
+      lastChunkId: selectedChunkId ?? undefined,
+      status: 'Completed',
+    });
+    setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+
+    if (payload.returnDate) {
+      await api.createCalendarEntry({
+        projectId: selectedProjectId,
+        documentId: selectedDocument.id,
+        chunkId: selectedChunkId ?? selectedDocument.chunks[0]?.id,
+        sessionId: updated.id,
+        title: `Review ${selectedDocument.title}`,
+        scheduledDate: payload.returnDate,
+        cueText: payload.returnCue,
+      });
+    }
+
+    setWrapUpOpen(false);
+    setSkippedGuidedDocIds((prev) => new Set(prev).add(selectedDocument.id));
+    await refreshDashboard();
+    notify(
+      payload.returnDate
+        ? `Session complete — return plan set for ${payload.returnDate}`
+        : 'Guided session completed'
+    );
+  };
+
   const openPdfAtPage = (page: number) => {
     setPdfViewPage(Math.max(1, page));
     setSplitMode('pdf');
@@ -790,10 +894,54 @@ export default function App() {
                 splitMode={splitMode}
                 pdfViewPage={pdfViewPage}
                 zenMode={zenMode}
+                guidedHeaderSlot={
+                  canUseGuidedSessions && selectedDocument && !zenMode && !wrapUpOpen ? (
+                    activeGuidedSession ? (
+                      <GuidedSessionBar
+                        session={activeGuidedSession}
+                        activeChunk={
+                          selectedDocument.chunks.find((c) => c.id === selectedChunkId) ??
+                          selectedDocument.chunks[0] ??
+                          null
+                        }
+                        defaultLanguage={user.preferredLanguage === 'en' ? 'en' : 'ar'}
+                        canUseAiExplain={canUseAiExplain}
+                        dashboard={dashboard}
+                        onUpdateSession={handleUpdateGuidedSession}
+                        onOpenWrapUp={() => setWrapUpOpen(true)}
+                      />
+                    ) : !skippedGuidedDocIds.has(selectedDocument.id) ? (
+                      <GuidedSessionStart
+                        document={selectedDocument}
+                        warmupPromptNote={warmupPromptNote}
+                        onStart={handleStartGuidedSession}
+                        onSkip={() =>
+                          setSkippedGuidedDocIds((prev) => new Set(prev).add(selectedDocument.id))
+                        }
+                      />
+                    ) : null
+                  ) : null
+                }
+                guidedOverlaySlot={
+                  wrapUpOpen && activeGuidedSession && selectedDocument ? (
+                    <GuidedSessionWrapUp
+                      session={activeGuidedSession}
+                      document={selectedDocument}
+                      onComplete={handleCompleteGuidedSession}
+                      onCancel={() => setWrapUpOpen(false)}
+                    />
+                  ) : null
+                }
                 onToggleZen={() => setZenMode((v) => !v)}
                 onSelectChunk={(chunk) => {
                   setSelectedChunkId(chunk.id);
                   setHighlightedChunkId(null);
+                  if (activeGuidedSession && activeGuidedSession.lastChunkId !== chunk.id) {
+                    void api
+                      .patchSession(activeGuidedSession.id, { lastChunkId: chunk.id })
+                      .then((u) => setSessions((prev) => prev.map((s) => (s.id === u.id ? u : s))))
+                      .catch(() => {});
+                  }
                 }}
                 onChangeSplitMode={(nextMode, page) => {
                   if (page) setPdfViewPage(page);
