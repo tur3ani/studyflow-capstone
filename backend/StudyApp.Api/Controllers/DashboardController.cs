@@ -454,16 +454,35 @@ public sealed class DashboardController(AppDbContext db) : ControllerBase
             }
         }
 
-        var openQuestions = sessions
+        var openQuestionSessions = sessions
             .Where(s => s.Mode == "guided"
                 && !string.IsNullOrWhiteSpace(s.ReadingQuestion)
                 && string.IsNullOrWhiteSpace(s.ReadingQuestionAnswer)
                 && docMap.ContainsKey(s.DocumentId))
             .OrderByDescending(s => s.StartedAt)
             .Take(5)
+            .ToList();
+
+        var openQuestionChunkIds = openQuestionSessions
+            .Where(s => s.LastChunkId.HasValue)
+            .Select(s => s.LastChunkId!.Value)
+            .Distinct()
+            .ToList();
+
+        var openQuestionPageMap = openQuestionChunkIds.Count > 0
+            ? await db.DocumentChunks
+                .AsNoTracking()
+                .Where(c => openQuestionChunkIds.Contains(c.Id))
+                .ToDictionaryAsync(c => c.Id, c => c.PageNumber, ct)
+            : new Dictionary<Guid, int>();
+
+        var openQuestions = openQuestionSessions
             .Select(s =>
             {
                 var doc = docMap[s.DocumentId];
+                var resolvedPage = s.LastChunkId.HasValue && openQuestionPageMap.TryGetValue(s.LastChunkId.Value, out var p)
+                    ? p
+                    : (doc.FirstPage ?? 1);
                 return new OpenQuestionDto(
                     s.Id,
                     s.ProjectId,
@@ -471,7 +490,7 @@ public sealed class DashboardController(AppDbContext db) : ControllerBase
                     s.DocumentId,
                     doc.Title,
                     s.LastChunkId ?? doc.FirstChunkId,
-                    doc.FirstPage ?? 1,
+                    resolvedPage,
                     s.ReadingQuestion!,
                     s.StartedAt);
             })
@@ -485,9 +504,28 @@ public sealed class DashboardController(AppDbContext db) : ControllerBase
             OpenQuestions: openQuestions);
 
         var recallCount = sessions.Count(s => !string.IsNullOrWhiteSpace(s.RecallText));
-        var totalIndependentSignals = recallCount * 2 + attempts.Count(a => a.IsCorrect == true) + notes.Count;
-        var totalTarget = Math.Max(1, documents.Count * 4);
-        var independencePercent = Math.Min(100, (int)Math.Round((double)totalIndependentSignals / totalTarget * 100));
+        var totalHelpSessions = helpLevels.None + helpLevels.Nudge + helpLevels.Clue + helpLevels.Full;
+        int independencePercent;
+        if (totalHelpSessions > 0)
+        {
+            // Weighted independence aligned directly with How I Learn assistance depth:
+            // None = 1.0, Nudge = 0.75, Clue = 0.5, Full = 0.25
+            var weighted = helpLevels.None * 1.0
+                + helpLevels.Nudge * 0.75
+                + helpLevels.Clue * 0.5
+                + helpLevels.Full * 0.25;
+            independencePercent = Math.Clamp((int)Math.Round(weighted / totalHelpSessions * 100.0), 0, 100);
+        }
+        else if (notes.Count > 0 || recallCount > 0 || attempts.Count > 0)
+        {
+            var nonAiNotes = notes.Count(n => n.SourceType != NoteSourceType.AiExplanationEdited);
+            var totalSignals = Math.Max(1, notes.Count + recallCount + attempts.Count);
+            independencePercent = Math.Clamp((int)Math.Round((double)(nonAiNotes + recallCount + attempts.Count) / totalSignals * 100.0), 0, 100);
+        }
+        else
+        {
+            independencePercent = 0;
+        }
 
         return Ok(new DashboardResponse(
             DisplayName: user.DisplayName,

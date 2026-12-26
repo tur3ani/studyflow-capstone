@@ -96,15 +96,27 @@ public sealed class DocumentsController(
     {
         var storageKey = await fileStorage.SaveAsync(project.Id, docId, file.FileName, uploadStream, ct);
 
+        var ext = Path.GetExtension(file.FileName).ToLowerInvariant();
+        var fallbackContentType = ext switch
+        {
+            ".txt" => "text/plain; charset=utf-8",
+            ".md" => "text/markdown; charset=utf-8",
+            _ => "application/pdf"
+        };
+
+        var rawTitle = string.IsNullOrWhiteSpace(title)
+            ? HumanizeFileName(Path.GetFileNameWithoutExtension(file.FileName))
+            : title.Trim();
+
         var document = new Document
         {
             Id = docId,
             ProjectId = project.Id,
-            Title = SanitizeForPostgres(
-                string.IsNullOrWhiteSpace(title) ? Path.GetFileNameWithoutExtension(file.FileName) : title.Trim(),
-                maxLength: 300) ?? "Untitled Document",
+            Title = SanitizeForPostgres(rawTitle, maxLength: 300) ?? "Untitled Document",
             OriginalFileName = SanitizeForPostgres(file.FileName, maxLength: 300) ?? "document.pdf",
-            ContentType = string.IsNullOrWhiteSpace(file.ContentType) ? "application/pdf" : file.ContentType,
+            ContentType = string.IsNullOrWhiteSpace(file.ContentType) || file.ContentType == "application/octet-stream"
+                ? fallbackContentType
+                : file.ContentType,
             FileSizeBytes = file.Length,
             StorageKey = storageKey,
             Status = DocumentStatus.Processing
@@ -247,6 +259,38 @@ public sealed class DocumentsController(
             document.UpdatedAt = DateTimeOffset.UtcNow;
             await db.SaveChangesAsync(ct);
         }
+    }
+
+    private static string HumanizeFileName(string rawName)
+    {
+        if (string.IsNullOrWhiteSpace(rawName))
+        {
+            return "Untitled Lecture";
+        }
+
+        // Convert snake_case / kebab-case filenames (e.g. cloud_computing_lecture1) into readable titles.
+        if (rawName.Contains('_') || (!rawName.Contains(' ') && rawName.Contains('-')))
+        {
+            var words = rawName
+                .Replace('_', ' ')
+                .Replace('-', ' ')
+                .Split(' ', StringSplitOptions.RemoveEmptyEntries);
+
+            var formatted = words.Select(w =>
+            {
+                if (w.Length == 0) return w;
+                if (w.All(char.IsUpper)) return w;
+                return char.ToUpperInvariant(w[0]) + w[1..];
+            });
+
+            var joined = string.Join(' ', formatted).Trim();
+            if (!string.IsNullOrWhiteSpace(joined))
+            {
+                return joined;
+            }
+        }
+
+        return rawName.Trim();
     }
 
     private static string? SanitizeForPostgres(string? input, int? maxLength = null)

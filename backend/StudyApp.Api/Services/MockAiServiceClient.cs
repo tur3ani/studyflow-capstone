@@ -169,8 +169,6 @@ public sealed partial class MockAiServiceClient : IAiServiceClient
                 - **الفكرة الأساسية:** يوضح النص المصدري كيف يعمل المفهوم ولماذا يُستخدم عملياً مع الحفاظ على المصطلحات التقنية بالإنجليزية: {termsLine}.
                 - **الربط بالنص الأصلي:** "{previewSnippet}"
                 - **نقطة للمراجعة:** تأكد عند المذاكرة من قدرتك على شرح **{primaryTerm}** بأسلوبك الخاص وذكر حالتين أو جانبيْن للمفهوم (مثل التوسع والتقليص أو المزايا والقيود إن وُجدت في النص).
-
-                > *(وضع المحاكاة المحلي Mock AI Mode — عند تشغيل خدمة Python FastAPI سيُولَّد هذا الشرح مباشرة من النموذج اللغوي Gemini مع التحقق من المرجع.)*
                 """;
 
             suggestedTitle = $"{primaryTerm} — شرح (ص {request.PageNumber})";
@@ -189,8 +187,6 @@ public sealed partial class MockAiServiceClient : IAiServiceClient
                 - **Key terms preserved:** {termsLine}
                 - **Core takeaway:** Focus on the mechanism, cause-and-effect relationship, and practical boundary conditions described in this paragraph.
                 - **Active recall check:** Try restating this passage in one sentence without looking back at page {request.PageNumber}.
-
-                > *(Local Mock AI Mode — switch `AiService:UseMock` to `false` in `appsettings.Development.json` once the Python FastAPI service is running.)*
                 """;
 
             suggestedTitle = $"{primaryTerm} — Notes (p. {request.PageNumber})";
@@ -207,7 +203,7 @@ public sealed partial class MockAiServiceClient : IAiServiceClient
     {
         var normalized = rawText.Replace("\r\n", "\n").Replace('\r', '\n');
         var rawBlocks = MultiNewlineRegex().Split(normalized)
-            .Select(b => WhitespaceCleanupRegex().Replace(b.Trim(), " "))
+            .Select(b => b.Trim())
             .Where(b => !string.IsNullOrWhiteSpace(b))
             .ToList();
 
@@ -222,13 +218,39 @@ public sealed partial class MockAiServiceClient : IAiServiceClient
         var currentIndex = startingIndex;
         var cursor = 0;
 
-        foreach (var block in rawBlocks)
+        foreach (var rawBlock in rawBlocks)
         {
-            // Short title-like line becomes the heading for the following passage.
-            if (block.Length <= 80 && !block.EndsWith('.') && !block.EndsWith('?') && rawBlocks.Count > 1)
+            // Check whether a multi-line paragraph begins with its own short section heading line
+            // (e.g. "1.1 What Is Cloud Elasticity?\nElasticity is..." or "## Heading\nBody...").
+            string? blockHeading = null;
+            var blockBody = rawBlock;
+            var firstNewline = rawBlock.IndexOf('\n');
+            if (firstNewline > 0)
             {
-                currentHeading = block;
-                cursor += block.Length + 1;
+                var firstLine = WhitespaceCleanupRegex().Replace(rawBlock[..firstNewline].Trim(), " ").TrimStart('#', ' ');
+                var rest = WhitespaceCleanupRegex().Replace(rawBlock[(firstNewline + 1)..].Trim(), " ");
+                if (firstLine.Length is >= 3 and <= 90
+                    && !firstLine.EndsWith('.')
+                    && rest.Length >= 25)
+                {
+                    blockHeading = firstLine;
+                    blockBody = rest;
+                }
+            }
+
+            var block = blockHeading is not null
+                ? blockBody
+                : WhitespaceCleanupRegex().Replace(rawBlock, " ");
+
+            // Short standalone title-like block becomes the heading for the following passage.
+            if (blockHeading is null
+                && block.Length <= 85
+                && !block.EndsWith('.')
+                && !block.EndsWith('?')
+                && rawBlocks.Count > 1)
+            {
+                currentHeading = block.TrimStart('#', ' ');
+                cursor += rawBlock.Length + 2;
                 continue;
             }
 
@@ -238,10 +260,11 @@ public sealed partial class MockAiServiceClient : IAiServiceClient
                 var prev = results[^1];
                 var merged = $"{prev.Content}\n{block}";
                 results[^1] = prev with { Content = merged, CharEnd = prev.CharStart + merged.Length };
-                cursor += block.Length + 1;
+                cursor += rawBlock.Length + 2;
                 continue;
             }
 
+            var effectiveHeading = blockHeading ?? currentHeading ?? $"Page {pageNumber} · Passage {results.Count + 1}";
             var start = cursor;
             var end = start + block.Length;
             cursor = end + 1;
@@ -249,7 +272,7 @@ public sealed partial class MockAiServiceClient : IAiServiceClient
             results.Add(new ExtractedChunkPayload(
                 ChunkIndex: currentIndex++,
                 PageNumber: pageNumber,
-                Heading: currentHeading ?? $"Page {pageNumber} · Passage {results.Count + 1}",
+                Heading: effectiveHeading,
                 Content: block,
                 CharStart: start,
                 CharEnd: end,
@@ -314,7 +337,11 @@ public sealed partial class MockAiServiceClient : IAiServiceClient
         {
             "The", "This", "That", "With", "From", "Into", "When", "Where", "What", "Which",
             "Page", "Chapter", "Lecture", "Figure", "Table", "Section", "Example", "Because",
-            "However", "Therefore", "These", "Those", "Their", "There", "About", "After", "Before"
+            "However", "Therefore", "These", "Those", "Their", "There", "About", "After", "Before",
+            "Unlike", "Instead", "Without", "Within", "Although", "While", "Using", "Being", "Having",
+            "Every", "First", "Second", "Third", "Other", "Since", "Under", "Through", "During",
+            "Between", "Should", "Would", "Could", "Special", "Topics", "Introduction", "Objectives",
+            "Assignment", "Summary", "Overview", "Review", "Notes", "Happy", "Code", "Fall", "Spring"
         };
 
         foreach (Match match in matches)

@@ -32,7 +32,7 @@ public sealed class AuthController(
         {
             Email = normalizedEmail,
             DisplayName = request.DisplayName.Trim(),
-            PreferredLanguage = string.IsNullOrWhiteSpace(request.PreferredLanguage) ? "ar" : request.PreferredLanguage.Trim()
+            PreferredLanguage = string.IsNullOrWhiteSpace(request.PreferredLanguage) ? "en" : request.PreferredLanguage.Trim()
         };
         user.PasswordHash = passwordHasher.HashPassword(user, request.Password);
 

@@ -170,23 +170,44 @@ public sealed class QuizzesController(AppDbContext db) : ControllerBase
         {
             var chunk = selected[i];
             var topic = string.IsNullOrWhiteSpace(chunk.Heading)
-                ? $"Page {chunk.PageNumber} concept"
+                ? $"Page {chunk.PageNumber} · Passage #{chunk.ChunkIndex}"
                 : chunk.Heading;
 
-            var snippet = chunk.Content.Length > 140
-                ? chunk.Content[..140].Trim() + "..."
-                : chunk.Content.Trim();
+            var coreStatement = ExtractConciseSentence(chunk.Content, maxLength: 150);
 
             var isWritten = i % 2 == 1;
             QuizQuestion question;
 
             if (!isWritten)
             {
-                var correctOption = $"Grounded in Page {chunk.PageNumber}: \"{snippet}\"";
-                var distractor1 = "It only applies after disconnecting all source material and skipping verification.";
-                var distractor2 = "It replaces every concept in the course with a static single-step rule.";
-                var distractor3 = "It is unrelated to the mechanism described in this lecture passage.";
-                var options = new[] { correctOption, distractor1, distractor2, distractor3 };
+                // Draw plausible distractors from other passages in the same lecture (shuffled deterministically).
+                var otherStatements = usableChunks
+                    .Where(other => other.Id != chunk.Id)
+                    .Select(other => ExtractConciseSentence(other.Content, maxLength: 150))
+                    .Where(s => !string.Equals(s, coreStatement, StringComparison.OrdinalIgnoreCase))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .Take(3)
+                    .ToList();
+
+                var fallbackDistractors = new[]
+                {
+                    $"It only works when {topic} is disabled and capacity remains fixed manually.",
+                    $"It removes all trade-offs described in {topic} without monitoring system metrics.",
+                    $"It applies exclusively to offline storage and has no effect on active workloads."
+                };
+
+                foreach (var fb in fallbackDistractors)
+                {
+                    if (otherStatements.Count >= 3) break;
+                    otherStatements.Add(fb);
+                }
+
+                var options = new List<string> { coreStatement };
+                options.AddRange(otherStatements.Take(3));
+
+                // Deterministic rotation so the correct answer is not always option A.
+                var shift = Math.Abs(chunk.Id.GetHashCode() + i) % options.Count;
+                var rotated = options.Skip(shift).Concat(options.Take(shift)).ToArray();
 
                 question = new QuizQuestion
                 {
@@ -195,14 +216,21 @@ public sealed class QuizzesController(AppDbContext db) : ControllerBase
                     ChunkId = chunk.Id,
                     Chunk = chunk,
                     QuestionType = "mcq",
-                    Prompt = $"Which statement accurately reflects \"{topic}\" from Page {chunk.PageNumber}?",
-                    OptionsJson = JsonSerializer.Serialize(options),
-                    AnswerKeyJson = JsonSerializer.Serialize(new { correct = correctOption }),
-                    ExpectedPoints = snippet
+                    Prompt = $"Which statement best matches \"{topic}\" (Page {chunk.PageNumber})?",
+                    OptionsJson = JsonSerializer.Serialize(rotated),
+                    AnswerKeyJson = JsonSerializer.Serialize(new { correct = coreStatement }),
+                    ExpectedPoints = coreStatement
                 };
             }
             else
             {
+                var writtenAngle = ((i / 2) % 3) switch
+                {
+                    0 => $"In your own words, explain how \"{topic}\" works and why it matters (Page {chunk.PageNumber}).",
+                    1 => $"What key trade-off, condition, or contrast does \"{topic}\" highlight on Page {chunk.PageNumber}?",
+                    _ => $"Summarize the main takeaway of \"{topic}\" (Page {chunk.PageNumber}) as if teaching a classmate."
+                };
+
                 question = new QuizQuestion
                 {
                     Session = session,
@@ -210,9 +238,9 @@ public sealed class QuizzesController(AppDbContext db) : ControllerBase
                     ChunkId = chunk.Id,
                     Chunk = chunk,
                     QuestionType = "written",
-                    Prompt = $"In your own words (Arabic or English), explain the core idea of \"{topic}\" (Page {chunk.PageNumber}).",
+                    Prompt = writtenAngle,
                     OptionsJson = "[]",
-                    AnswerKeyJson = JsonSerializer.Serialize(new { expected = snippet }),
+                    AnswerKeyJson = JsonSerializer.Serialize(new { expected = coreStatement }),
                     ExpectedPoints = chunk.Content
                 };
             }
@@ -303,6 +331,41 @@ public sealed class QuizzesController(AppDbContext db) : ControllerBase
             correctAnswer,
             question.Chunk.PageNumber,
             question.ChunkId));
+    }
+
+    private static string ExtractConciseSentence(string content, int maxLength)
+    {
+        var trimmed = (content ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(trimmed))
+        {
+            return "Concept from lecture passage.";
+        }
+
+        // Prefer the first full sentence up to maxLength so options read naturally without mid-word cuts.
+        var sentenceEnd = -1;
+        for (var i = 20; i < Math.Min(trimmed.Length, maxLength); i++)
+        {
+            var ch = trimmed[i];
+            if (ch is '.' or '!' or '?' or '؟' or '\n')
+            {
+                sentenceEnd = i + 1;
+                break;
+            }
+        }
+
+        if (sentenceEnd > 0)
+        {
+            return trimmed[..sentenceEnd].Trim();
+        }
+
+        if (trimmed.Length <= maxLength)
+        {
+            return trimmed;
+        }
+
+        var lastSpace = trimmed.LastIndexOf(' ', maxLength);
+        var cut = lastSpace > 40 ? lastSpace : maxLength;
+        return trimmed[..cut].TrimEnd(',', ';', ':', ' ') + "...";
     }
 
     private static QuizQuestionDto MapQuestion(QuizQuestion q)
