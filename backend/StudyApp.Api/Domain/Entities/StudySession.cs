@@ -19,6 +19,15 @@ public sealed class StudySession
     public string SelectedChunkIdsJson { get; set; } = "[]";
     public string? RecallText { get; set; }
     public string? RecallFeedbackText { get; set; }
+    public int? PlannedMinutes { get; set; }
+    public string? ReadingQuestion { get; set; }
+    public string? ReadingQuestionAnswer { get; set; }
+    public Guid? WarmupChunkId { get; set; }
+    public string? WarmupRecallText { get; set; }
+    public string ParkedThoughtsJson { get; set; } = "[]";
+    public string TurningPointsJson { get; set; } = "[]";
+    public string HelpLevelUsed { get; set; } = "none";
+    public Guid? LastChunkId { get; set; }
     public StudySessionStatus Status { get; set; } = StudySessionStatus.Active;
     public DateTimeOffset StartedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset? CompletedAt { get; set; }

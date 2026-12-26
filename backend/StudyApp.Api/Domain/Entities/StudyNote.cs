@@ -23,6 +23,18 @@ public sealed class StudyNote
     public int? SourcePageNumber { get; set; }
     public string Language { get; set; } = "ar";
     public NoteSourceType SourceType { get; set; } = NoteSourceType.Manual;
+    public string TagsJson { get; set; } = "[]";
+    public string? HighlightColor { get; set; }
+    public string? HighlightQuote { get; set; }
+    public int? HighlightStart { get; set; }
+    public int? HighlightEnd { get; set; }
+    public bool InReviewQueue { get; set; }
+    public int ReviewCount { get; set; }
+    public int ReviewIntervalDays { get; set; }
+    public DateTimeOffset? NextReviewAt { get; set; }
+    public string? LastConfidence { get; set; }
+    public bool? LastRecallCorrect { get; set; }
+    public string? MemoryHook { get; set; }
     public int Version { get; set; } = 1;
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;

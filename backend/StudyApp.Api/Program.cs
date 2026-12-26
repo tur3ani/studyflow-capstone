@@ -99,7 +99,36 @@ using (var scope = app.Services.CreateScope())
             await db.Database.EnsureCreatedAsync();
         }
         await db.Database.ExecuteSqlRawAsync(
-            """ALTER TABLE users ADD COLUMN IF NOT EXISTS "DailyGoalPoints" integer NOT NULL DEFAULT 6;""");
+            """
+            ALTER TABLE users ADD COLUMN IF NOT EXISTS "DailyGoalPoints" integer NOT NULL DEFAULT 6;
+
+            ALTER TABLE study_notes ADD COLUMN IF NOT EXISTS "TagsJson" jsonb NOT NULL DEFAULT '[]'::jsonb;
+            ALTER TABLE study_notes ADD COLUMN IF NOT EXISTS "HighlightColor" varchar(24) NULL;
+            ALTER TABLE study_notes ADD COLUMN IF NOT EXISTS "HighlightQuote" text NULL;
+            ALTER TABLE study_notes ADD COLUMN IF NOT EXISTS "HighlightStart" integer NULL;
+            ALTER TABLE study_notes ADD COLUMN IF NOT EXISTS "HighlightEnd" integer NULL;
+            ALTER TABLE study_notes ADD COLUMN IF NOT EXISTS "InReviewQueue" boolean NOT NULL DEFAULT false;
+            ALTER TABLE study_notes ADD COLUMN IF NOT EXISTS "ReviewCount" integer NOT NULL DEFAULT 0;
+            ALTER TABLE study_notes ADD COLUMN IF NOT EXISTS "ReviewIntervalDays" integer NOT NULL DEFAULT 0;
+            ALTER TABLE study_notes ADD COLUMN IF NOT EXISTS "NextReviewAt" timestamptz NULL;
+            ALTER TABLE study_notes ADD COLUMN IF NOT EXISTS "LastConfidence" varchar(16) NULL;
+            ALTER TABLE study_notes ADD COLUMN IF NOT EXISTS "LastRecallCorrect" boolean NULL;
+            ALTER TABLE study_notes ADD COLUMN IF NOT EXISTS "MemoryHook" text NULL;
+
+            ALTER TABLE study_sessions ADD COLUMN IF NOT EXISTS "PlannedMinutes" integer NULL;
+            ALTER TABLE study_sessions ADD COLUMN IF NOT EXISTS "ReadingQuestion" text NULL;
+            ALTER TABLE study_sessions ADD COLUMN IF NOT EXISTS "ReadingQuestionAnswer" text NULL;
+            ALTER TABLE study_sessions ADD COLUMN IF NOT EXISTS "WarmupChunkId" uuid NULL;
+            ALTER TABLE study_sessions ADD COLUMN IF NOT EXISTS "WarmupRecallText" text NULL;
+            ALTER TABLE study_sessions ADD COLUMN IF NOT EXISTS "ParkedThoughtsJson" jsonb NOT NULL DEFAULT '[]'::jsonb;
+            ALTER TABLE study_sessions ADD COLUMN IF NOT EXISTS "TurningPointsJson" jsonb NOT NULL DEFAULT '[]'::jsonb;
+            ALTER TABLE study_sessions ADD COLUMN IF NOT EXISTS "HelpLevelUsed" varchar(24) NOT NULL DEFAULT 'none';
+            ALTER TABLE study_sessions ADD COLUMN IF NOT EXISTS "LastChunkId" uuid NULL;
+
+            ALTER TABLE calendar_entries ADD COLUMN IF NOT EXISTS "DocumentId" uuid NULL;
+            ALTER TABLE calendar_entries ADD COLUMN IF NOT EXISTS "ChunkId" uuid NULL;
+            ALTER TABLE calendar_entries ADD COLUMN IF NOT EXISTS "CueText" varchar(240) NULL;
+            """);
         logger.LogInformation("PostgreSQL database schema is ready.");
     }
     catch (Exception ex)

@@ -102,6 +102,50 @@ public sealed partial class MockAiServiceClient : IAiServiceClient
         string explanation;
         string suggestedTitle;
 
+        var normalizedMode = (request.Mode ?? "explain_concept").Trim().ToLowerInvariant();
+        var studentDraft = (request.Question ?? string.Empty).Trim();
+
+        if (normalizedMode is "hint_nudge" or "hint_clue" or "classmate_probe" or "stuck_reframe")
+        {
+            var termsText = terms.Count > 0 ? string.Join(isArabic ? "، " : ", ", terms.Select(t => $"`{t}`")) : $"`{primaryTerm}`";
+            var draftNote = string.IsNullOrWhiteSpace(studentDraft)
+                ? string.Empty
+                : (isArabic ? $"بناءً على محاولتك («{Truncate(studentDraft, 120)}»): " : $"Looking at your draft (\"{Truncate(studentDraft, 120)}\"): ");
+
+            if (isArabic)
+            {
+                explanation = normalizedMode switch
+                {
+                    "hint_nudge" => $"{draftNote}تلميح سريع دون كشف الإجابة الكاملة: راجع الدور الدقيق لـ {termsText} في الفقرة (ص {request.PageNumber}) واسأل نفسك: ما الشرط أو السبب الذي يجعل هذا المفهوم يعمل أو يتغير؟",
+                    "hint_clue" => $"{draftNote}إشارة أقرب من النص: ركّز على العلاقة بين {termsText} في «{headingLabel}». حاول ربط المصطلح بنتيجته المباشرة المذكورة في المقطع قبل فتح الشرح الكامل.",
+                    "classmate_probe" => $"{draftNote}جميل! لكن لو كنتُ زميلك أسمع شرحك الآن فسأسألك سؤالاً واحداً: كيف يرتبط {primaryTerm} تحديداً بالنتيجة المذكورة في الصفحة {request.PageNumber}، وماذا يحدث لو غاب هذا الشرط؟",
+                    _ => $"لنبدأ بأصغر خطوة ممكنة في «{headingLabel}» (ص {request.PageNumber}): اقرأ الجملة الأولى التي تذكر `{primaryTerm}` واكتب في سطر واحد فقط ماذا تعني بكلماتك قبل الانتقال لبقية الفقرة."
+                };
+                suggestedTitle = normalizedMode == "classmate_probe"
+                    ? $"{primaryTerm} — شرح ذاتي (ص {request.PageNumber})"
+                    : $"{primaryTerm} — تلميح (ص {request.PageNumber})";
+            }
+            else
+            {
+                explanation = normalizedMode switch
+                {
+                    "hint_nudge" => $"{draftNote}Quick nudge (without giving the answer away): re-check how {termsText} behave in this passage (p. {request.PageNumber}). What condition or mechanism drives the outcome here?",
+                    "hint_clue" => $"{draftNote}Stronger clue from \"{request.Heading ?? $"Page {request.PageNumber}"}\": connect {termsText} to the cause-and-effect boundary mentioned in this paragraph, then revise your sentence before revealing the full explanation.",
+                    "classmate_probe" => $"{draftNote}Gotcha — as a classmate listening to your explanation, one part is still fuzzy to me: how exactly does `{primaryTerm}` lead to the result on page {request.PageNumber}, and what would break if that piece were missing?",
+                    _ => $"Smallest first step for \"{request.Heading ?? $"Page {request.PageNumber}"}\": read just the sentence introducing `{primaryTerm}` and write one plain sentence describing what it does before tackling the rest."
+                };
+                suggestedTitle = normalizedMode == "classmate_probe"
+                    ? $"{primaryTerm} — Self-Explanation (p. {request.PageNumber})"
+                    : $"{primaryTerm} — Hint Notes (p. {request.PageNumber})";
+            }
+
+            return Task.FromResult(new PythonExplainChunkResponse(
+                Explanation: explanation,
+                KeyTerms: terms,
+                SuggestedNoteTitle: suggestedTitle,
+                SourcePageNumber: request.PageNumber));
+        }
+
         if (isArabic)
         {
             var termsLine = terms.Count > 0

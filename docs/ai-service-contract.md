@@ -118,3 +118,18 @@ PostgreSQL tables (`study_sessions`, `quiz_questions`, `quiz_attempts`, `calenda
 The Python app in `ai-service/app.py` implements Explain. The upload extractor remains in C# with `AiService:UseMock=true`. Set `AiService:MockExplanation=false` to enable Python for Explain independently. If the C# internal key is configured, set the same value in the Python process as `AI_INTERNAL_API_KEY`.
 
 Both Reader actions call `POST /api/chunks/{chunkId}/explain`. The optional `scope` defaults to `paragraph`. With `scope: lecture`, C# accepts an optional `question` and loads the authorized document's stored passages itself. The Python request adds `scope`, `question`, and `passages` (each with `chunk_id`, `page_number`, and `content`). Python ranks those passages locally, sends up to five to Gemini and checks returned quotations against the retrieved text. Its response adds `source_chunk_ids`. C# resolves those IDs to stored page numbers in the browser response's `references` array. An unsupported answer has empty references. This path uses in-memory similarity scoring without a vector database.
+
+---
+
+## AI / RAG Team Handoff: Stepped Help & Guided Session Modes (No Route Changes)
+
+The upgraded StudyFlow frontend sends four additional `mode` values through the **existing** `POST /v1/ai/explain-chunk` endpoint (carrying the student's draft or sticking point in `question`, `<= 1000` chars, and expecting the **exact same `Answer` JSON response schema**):
+
+| `mode` value | Expected `question` payload | Desired RAG / Gemini prompt behavior |
+| :--- | :--- | :--- |
+| `hint_nudge` | Student's first draft or guess | Point at the specific gap or misconception in 1–2 concise sentences grounded only in supplied lecture passages; do **not** reveal the full explanation. |
+| `hint_clue` | Student's draft after nudge | Give a stronger clue naming the key terms or mechanism from the passage/evidence; still stop short of writing a full summary or answer. |
+| `classmate_probe` | Student's self-explanation | Act as a curious classmate listening to the student teach the concept; ask **one** focused follow-up question targeting an unclear or missing link. Never lecture or give away the full explanation. |
+| `stuck_reframe` | Optional note on what feels confusing | Break the passage into **one** smallest concrete starting question grounded in the primary concept of the passage. |
+
+**Backward compatibility:** `ai-service/app.py` already declares `mode: str = "explain_concept"` and `question: str | None = Field(default=None, max_length=1000)`, so current deployments accept these requests without schema errors. Updating the system instruction inside `generate()` in `ai-service/app.py` to recognize these four modes immediately upgrades the live Render RAG service with zero C# or React changes.

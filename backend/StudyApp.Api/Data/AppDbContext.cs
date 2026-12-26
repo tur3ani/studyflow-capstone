@@ -91,6 +91,9 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             e.HasKey(x => x.Id);
             e.Property(x => x.Mode).HasMaxLength(64).IsRequired();
             e.Property(x => x.SelectedChunkIdsJson).HasColumnType("jsonb").IsRequired();
+            e.Property(x => x.ParkedThoughtsJson).HasColumnType("jsonb").IsRequired();
+            e.Property(x => x.TurningPointsJson).HasColumnType("jsonb").IsRequired();
+            e.Property(x => x.HelpLevelUsed).HasMaxLength(24).IsRequired();
             e.Property(x => x.Status).HasConversion<string>().HasMaxLength(32).IsRequired();
             e.HasOne(x => x.Project)
                 .WithMany(p => p.StudySessions)
@@ -115,6 +118,9 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             e.Property(x => x.ContentMarkdown).IsRequired();
             e.Property(x => x.Language).HasMaxLength(16).IsRequired();
             e.Property(x => x.SourceType).HasConversion<string>().HasMaxLength(32).IsRequired();
+            e.Property(x => x.TagsJson).HasColumnType("jsonb").IsRequired();
+            e.Property(x => x.HighlightColor).HasMaxLength(24);
+            e.Property(x => x.LastConfidence).HasMaxLength(16);
             e.HasOne(x => x.Project)
                 .WithMany(p => p.StudyNotes)
                 .HasForeignKey(x => x.ProjectId)
@@ -184,6 +190,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
             e.HasKey(x => x.Id);
             e.HasIndex(x => new { x.UserId, x.ScheduledDate });
             e.Property(x => x.Title).HasMaxLength(300).IsRequired();
+            e.Property(x => x.CueText).HasMaxLength(240);
             e.Property(x => x.Status).HasMaxLength(32).IsRequired();
             e.HasOne(x => x.User)
                 .WithMany(u => u.CalendarEntries)
@@ -193,6 +200,10 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
                 .WithMany(p => p.CalendarEntries)
                 .HasForeignKey(x => x.ProjectId)
                 .OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(x => x.Document)
+                .WithMany()
+                .HasForeignKey(x => x.DocumentId)
+                .OnDelete(DeleteBehavior.SetNull);
             e.HasOne(x => x.Session)
                 .WithMany(s => s.CalendarEntries)
                 .HasForeignKey(x => x.SessionId)
