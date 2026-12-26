@@ -1,5 +1,7 @@
 import type {
   AuthResponse,
+  CalendarEntryDto,
+  CreateCalendarEntryRequest,
   CreateManualQuizQuestionRequest,
   CreateNoteRequest,
   CreateStudySessionRequest,
@@ -9,8 +11,12 @@ import type {
   ExplainChunkRequest,
   ExplainChunkResponse,
   HealthResponse,
+  PatchCalendarEntryRequest,
+  PatchStudySessionRequest,
   ProjectSummaryDto,
   QuizQuestionDto,
+  ReviewNoteRequest,
+  ReviewQueueResponse,
   StudyNoteDto,
   StudySessionDto,
   SubmitQuizAttemptResponse,
@@ -144,7 +150,10 @@ export const api = {
   explainChunk: (chunkId: string, payload: ExplainChunkRequest) =>
     request<ExplainChunkResponse>(`/api/chunks/${chunkId}/explain`, {
       method: 'POST',
-      body: JSON.stringify(payload),
+      body: JSON.stringify({
+        ...payload,
+        question: payload.question ? payload.question.slice(0, 1000) : payload.question,
+      }),
     }),
 
   listNotes: (projectId: string, documentId?: string) => {
@@ -153,6 +162,14 @@ export const api = {
       params.set('documentId', documentId);
     }
     return request<StudyNoteDto[]>(`/api/notes?${params.toString()}`);
+  },
+
+  getReviewQueue: (projectId?: string, documentId?: string) => {
+    const params = new URLSearchParams();
+    if (projectId) params.set('projectId', projectId);
+    if (documentId) params.set('documentId', documentId);
+    const qs = params.toString();
+    return request<ReviewQueueResponse>(`/api/notes/review-queue${qs ? `?${qs}` : ''}`);
   },
 
   createNote: (payload: CreateNoteRequest) =>
@@ -164,6 +181,12 @@ export const api = {
   updateNote: (noteId: string, payload: UpdateNoteRequest) =>
     request<StudyNoteDto>(`/api/notes/${noteId}`, {
       method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  reviewNote: (noteId: string, payload: ReviewNoteRequest) =>
+    request<StudyNoteDto>(`/api/notes/${noteId}/review`, {
+      method: 'POST',
       body: JSON.stringify(payload),
     }),
 
@@ -179,11 +202,34 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  patchSession: (sessionId: string, payload: PatchStudySessionRequest) =>
+    request<StudySessionDto>(`/api/sessions/${sessionId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
   saveSessionRecall: (sessionId: string, recallText: string) =>
     request<StudySessionDto>(`/api/sessions/${sessionId}/recall`, {
       method: 'PUT',
       body: JSON.stringify({ recallText }),
     }),
+
+  listCalendar: () => request<CalendarEntryDto[]>('/api/calendar'),
+
+  createCalendarEntry: (payload: CreateCalendarEntryRequest) =>
+    request<CalendarEntryDto>('/api/calendar', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  patchCalendarEntry: (entryId: string, payload: PatchCalendarEntryRequest) =>
+    request<CalendarEntryDto>(`/api/calendar/${entryId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteCalendarEntry: (entryId: string) =>
+    request<void>(`/api/calendar/${entryId}`, { method: 'DELETE' }),
 
   getDashboard: () => request<DashboardResponse>('/api/dashboard'),
 

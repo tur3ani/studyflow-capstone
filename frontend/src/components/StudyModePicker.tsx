@@ -113,6 +113,14 @@ export function StudyModePicker({ aiProviderMode }: StudyModePickerProps) {
                           No AI
                         </span>
                       )}
+                      {profile.id === 'full' && (
+                        <span
+                          className="text-[9px] uppercase tracking-wider px-1.5 py-0.5 rounded-full"
+                          style={{ backgroundColor: 'var(--warm-soft)', color: 'var(--warm)' }}
+                        >
+                          Guided
+                        </span>
+                      )}
                     </div>
                     <p className="text-[10px] mt-0.5 leading-snug" style={{ color: 'var(--ink-secondary)' }}>
                       {profile.tagline}
@@ -172,8 +180,9 @@ export function StudyModePicker({ aiProviderMode }: StudyModePickerProps) {
               {(
                 [
                   ['explanations', 'Paragraph & Term Explanations'],
+                  ['recallHints', 'Stepped Nudges Before Answer'],
                   ['quizDrafts', 'AI Quiz Draft Generator'],
-                  ['recallHints', 'Recall Hints & Feedback'],
+                  ['guidedSessions', 'Guided Session Flow'],
                 ] as const
               ).map(([key, label]) => {
                 const on = prefs[key];

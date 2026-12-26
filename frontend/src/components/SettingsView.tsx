@@ -350,12 +350,13 @@ export function SettingsView({ user, onSaveProfile }: SettingsViewProps) {
                 />
               </div>
 
-              <div className="grid sm:grid-cols-3 gap-2.5">
+              <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
                 {(
                   [
                     ['explanations', 'AI Explanations', 'Optional paragraph & term helper'],
+                    ['recallHints', 'Stepped Hints', 'Nudge & clue before full answer'],
                     ['quizDrafts', 'AI Quiz Drafts', 'Generate draft quiz questions'],
-                    ['recallHints', 'Recall Hints', 'Hints after closed-book recall'],
+                    ['guidedSessions', 'Guided Session', 'Warm-up, reading Q, stuck & wrap-up'],
                   ] as const
                 ).map(([key, title, desc]) => {
                   const on = prefs[key];

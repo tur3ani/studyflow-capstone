@@ -29,6 +29,16 @@
 
   --danger: #dc2626;
   --danger-soft: rgba(220, 38, 38, 0.1);
+
+  /* Harmonized 4-color inline reader highlights (Editorial Paper) */
+  --hl-iris: rgba(116, 68, 255, 0.14);
+  --hl-iris-border: rgba(116, 68, 255, 0.45);
+  --hl-spark: rgba(255, 184, 41, 0.24);
+  --hl-spark-border: rgba(201, 122, 0, 0.5);
+  --hl-verdant: rgba(21, 132, 110, 0.16);
+  --hl-verdant-border: rgba(21, 132, 110, 0.45);
+  --hl-rose: rgba(225, 29, 72, 0.14);
+  --hl-rose-border: rgba(225, 29, 72, 0.42);
 }
 
 .dark {
@@ -60,6 +70,16 @@
 
   --danger: #ff6b6b;
   --danger-soft: rgba(255, 107, 107, 0.14);
+
+  /* Harmonized 4-color inline reader highlights (Black Velvet) */
+  --hl-iris: rgba(128, 82, 255, 0.24);
+  --hl-iris-border: rgba(128, 82, 255, 0.62);
+  --hl-spark: rgba(255, 184, 41, 0.2);
+  --hl-spark-border: rgba(255, 184, 41, 0.58);
+  --hl-verdant: rgba(31, 184, 153, 0.22);
+  --hl-verdant-border: rgba(31, 184, 153, 0.56);
+  --hl-rose: rgba(255, 107, 138, 0.2);
+  --hl-rose-border: rgba(255, 107, 138, 0.56);
 }
 
 @layer base {

@@ -1,6 +1,12 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import {
+  loadMigratedPreferences,
+  PREFS_STORAGE_KEY_V3,
+  type AiPreferences,
+  type StudyProfileId,
+} from '../utils/profileMigration';
 
-export type StudyProfileId = 'pure' | 'balanced' | 'full' | 'custom';
+export type { AiPreferences, StudyProfileId };
 
 export interface StudyProfilePreset {
   id: Exclude<StudyProfileId, 'custom'>;
@@ -9,42 +15,40 @@ export interface StudyProfilePreset {
   explanations: boolean;
   quizDrafts: boolean;
   recallHints: boolean;
+  guidedSessions: boolean;
 }
 
 export const DEFAULT_STUDY_PROFILES: StudyProfilePreset[] = [
   {
     id: 'pure',
     name: 'Pure Study',
-    tagline: '100% non-AI pipeline — highlights, manual notes, glossary, recall & self-authored quizzes',
+    tagline: 'Frictionless non-AI pipeline — highlights, manual notes, glossary, recall & flashcards',
     explanations: false,
     quizDrafts: false,
     recallHints: false,
+    guidedSessions: false,
   },
   {
     id: 'balanced',
     name: 'Guided Companion',
-    tagline: 'Non-AI workflow first, with optional AI explanations & hints when you get stuck',
+    tagline: 'Frictionless reader first, with stepped AI nudges & explanations only when asked',
     explanations: true,
     quizDrafts: false,
     recallHints: true,
+    guidedSessions: false,
   },
   {
     id: 'full',
     name: 'Full AI Assist',
-    tagline: 'All optional AI helpers enabled (explanations, quiz drafts, and recall hints)',
+    tagline: 'Session-guided Limitless flow — warm-up, reading question, classmate probe, stuck helper & wrap-up',
     explanations: true,
     quizDrafts: true,
     recallHints: true,
+    guidedSessions: true,
   },
 ];
 
-export interface AiPreferences {
-  profileId: StudyProfileId;
-  customProfileName: string;
-  explanations: boolean;
-  quizDrafts: boolean;
-  recallHints: boolean;
-}
+export type CustomFeatureKey = 'explanations' | 'quizDrafts' | 'recallHints' | 'guidedSessions';
 
 interface AiPreferencesContextValue {
   prefs: AiPreferences;
@@ -53,37 +57,32 @@ interface AiPreferencesContextValue {
   canUseAiExplain: boolean;
   canUseAiQuiz: boolean;
   canUseAiHints: boolean;
+  canUseGuidedSessions: boolean;
+  canUseClassmateProbe: boolean;
   selectProfile: (profileId: StudyProfileId) => void;
   setCustomProfileName: (name: string) => void;
-  toggleCustomFeature: (feature: 'explanations' | 'quizDrafts' | 'recallHints') => void;
+  toggleCustomFeature: (feature: CustomFeatureKey) => void;
 }
-
-const STORAGE_KEY = 'studyflow_mode_profiles_v2';
-
-const DEFAULT_PREFS: AiPreferences = {
-  profileId: 'pure',
-  customProfileName: 'My Custom Mode',
-  explanations: false,
-  quizDrafts: false,
-  recallHints: false,
-};
 
 const AiPreferencesContext = createContext<AiPreferencesContextValue | null>(null);
 
 export function AiPreferencesProvider({ children }: { children: ReactNode }) {
-  const [prefs, setPrefs] = useState<AiPreferences>(() => {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) return DEFAULT_PREFS;
-      const parsed = JSON.parse(raw) as Partial<AiPreferences>;
-      return { ...DEFAULT_PREFS, ...parsed };
-    } catch {
-      return DEFAULT_PREFS;
-    }
-  });
+  const [prefs, setPrefs] = useState<AiPreferences>(() =>
+    loadMigratedPreferences((k) => {
+      try {
+        return localStorage.getItem(k);
+      } catch {
+        return null;
+      }
+    })
+  );
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));
+    try {
+      localStorage.setItem(PREFS_STORAGE_KEY_V3, JSON.stringify(prefs));
+    } catch {
+      // Ignore storage quota errors
+    }
   }, [prefs]);
 
   const selectProfile = (profileId: StudyProfileId) => {
@@ -98,6 +97,7 @@ export function AiPreferencesProvider({ children }: { children: ReactNode }) {
       explanations: preset.explanations,
       quizDrafts: preset.quizDrafts,
       recallHints: preset.recallHints,
+      guidedSessions: preset.guidedSessions,
     }));
   };
 
@@ -109,7 +109,7 @@ export function AiPreferencesProvider({ children }: { children: ReactNode }) {
     }));
   };
 
-  const toggleCustomFeature = (feature: 'explanations' | 'quizDrafts' | 'recallHints') => {
+  const toggleCustomFeature = (feature: CustomFeatureKey) => {
     setPrefs((prev) => ({
       ...prev,
       profileId: 'custom',
@@ -120,8 +120,14 @@ export function AiPreferencesProvider({ children }: { children: ReactNode }) {
   const canUseAiExplain = prefs.explanations;
   const canUseAiQuiz = prefs.quizDrafts;
   const canUseAiHints = prefs.recallHints;
+  const canUseGuidedSessions = prefs.guidedSessions;
+  const canUseClassmateProbe = prefs.explanations && prefs.guidedSessions;
+
   const activeFeatureCount =
-    (canUseAiExplain ? 1 : 0) + (canUseAiQuiz ? 1 : 0) + (canUseAiHints ? 1 : 0);
+    (canUseAiExplain ? 1 : 0) +
+    (canUseAiQuiz ? 1 : 0) +
+    (canUseAiHints ? 1 : 0) +
+    (canUseGuidedSessions ? 1 : 0);
 
   const activeProfileLabel =
     prefs.profileId === 'custom'
@@ -137,6 +143,8 @@ export function AiPreferencesProvider({ children }: { children: ReactNode }) {
         canUseAiExplain,
         canUseAiQuiz,
         canUseAiHints,
+        canUseGuidedSessions,
+        canUseClassmateProbe,
         selectProfile,
         setCustomProfileName,
         toggleCustomFeature,

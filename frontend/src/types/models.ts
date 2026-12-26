@@ -75,11 +75,21 @@ export interface DocumentDetailDto {
   chunks: DocumentChunkDto[];
 }
 
+export type ExplainMode =
+  | 'explain_concept'
+  | 'explain_term'
+  | 'example'
+  | 'story_mode'
+  | 'hint_nudge'
+  | 'hint_clue'
+  | 'classmate_probe'
+  | 'stuck_reframe';
+
 export interface ExplainChunkRequest {
-  scope?: "paragraph" | "lecture";
+  scope?: 'paragraph' | 'lecture';
   question?: string;
   targetLanguage: 'ar' | 'en';
-  mode: 'explain_concept' | 'explain_term' | 'example' | 'story_mode';
+  mode: ExplainMode;
   selectedTerm?: string | null;
   sessionId?: string | null;
 }
@@ -97,6 +107,10 @@ export interface ExplainChunkResponse {
   providerMode: string;
 }
 
+export type HighlightColor = 'iris' | 'spark' | 'verdant' | 'rose';
+export type ConfidenceLevel = 'sure' | 'shaky' | 'guessing';
+export type HelpLevel = 'none' | 'nudge' | 'clue' | 'full';
+
 export interface StudyNoteDto {
   id: string;
   projectId: string;
@@ -110,6 +124,18 @@ export interface StudyNoteDto {
   sourcePageNumber?: number | null;
   language: string;
   sourceType: string;
+  tags: string[];
+  highlightColor?: HighlightColor | string | null;
+  highlightQuote?: string | null;
+  highlightStart?: number | null;
+  highlightEnd?: number | null;
+  inReviewQueue: boolean;
+  reviewCount: number;
+  reviewIntervalDays: number;
+  nextReviewAt?: string | null;
+  lastConfidence?: ConfidenceLevel | string | null;
+  lastRecallCorrect?: boolean | null;
+  memoryHook?: string | null;
   version: number;
   createdAt: string;
   updatedAt: string;
@@ -125,12 +151,50 @@ export interface CreateNoteRequest {
   sourcePageNumber?: number | null;
   language: string;
   sourceType?: string;
+  tags?: string[];
+  highlightColor?: HighlightColor | null;
+  highlightQuote?: string | null;
+  highlightStart?: number | null;
+  highlightEnd?: number | null;
+  inReviewQueue?: boolean;
+  memoryHook?: string | null;
 }
 
 export interface UpdateNoteRequest {
   title: string;
   contentMarkdown: string;
   expectedVersion: number;
+  tags?: string[];
+  inReviewQueue?: boolean;
+  memoryHook?: string | null;
+}
+
+export interface ReviewNoteRequest {
+  confidence: ConfidenceLevel;
+  wasCorrect: boolean;
+  memoryHook?: string | null;
+}
+
+export interface ReviewQueueResponse {
+  dueCards: StudyNoteDto[];
+  totalEligibleCount: number;
+  dueCount: number;
+}
+
+export interface ParkedThoughtDto {
+  id: string;
+  text: string;
+  createdAt: string;
+  resolved: boolean;
+}
+
+export interface TurningPointDto {
+  id: string;
+  chunkId?: string | null;
+  pageNumber?: number | null;
+  beforeText: string;
+  afterText: string;
+  createdAt: string;
 }
 
 export interface StudySessionDto {
@@ -143,6 +207,15 @@ export interface StudySessionDto {
   selectedChunkIds: string[];
   recallText?: string | null;
   recallFeedbackText?: string | null;
+  plannedMinutes?: number | null;
+  readingQuestion?: string | null;
+  readingQuestionAnswer?: string | null;
+  warmupChunkId?: string | null;
+  warmupRecallText?: string | null;
+  parkedThoughts: ParkedThoughtDto[];
+  turningPoints: TurningPointDto[];
+  helpLevelUsed: HelpLevel | string;
+  lastChunkId?: string | null;
   status: string;
   startedAt: string;
   completedAt?: string | null;
@@ -154,6 +227,59 @@ export interface CreateStudySessionRequest {
   mode?: string;
   goal?: string;
   selectedChunkIds?: string[];
+  plannedMinutes?: number;
+  readingQuestion?: string;
+  warmupChunkId?: string;
+  warmupRecallText?: string;
+  lastChunkId?: string;
+  helpLevelUsed?: HelpLevel;
+}
+
+export interface PatchStudySessionRequest {
+  currentStep?: number;
+  status?: 'Active' | 'Paused' | 'Completed';
+  goal?: string;
+  plannedMinutes?: number;
+  readingQuestion?: string;
+  readingQuestionAnswer?: string;
+  warmupRecallText?: string;
+  recallText?: string;
+  parkedThoughts?: ParkedThoughtDto[];
+  turningPoints?: TurningPointDto[];
+  helpLevelUsed?: HelpLevel;
+  lastChunkId?: string;
+}
+
+export interface CalendarEntryDto {
+  id: string;
+  projectId: string;
+  courseName: string;
+  documentId?: string | null;
+  documentTitle?: string | null;
+  chunkId?: string | null;
+  sessionId?: string | null;
+  title: string;
+  cueText?: string | null;
+  scheduledDate: string;
+  status: 'planned' | 'completed' | 'dismissed' | string;
+  createdAt: string;
+}
+
+export interface CreateCalendarEntryRequest {
+  projectId: string;
+  documentId?: string | null;
+  chunkId?: string | null;
+  sessionId?: string | null;
+  title: string;
+  scheduledDate: string;
+  cueText?: string | null;
+}
+
+export interface PatchCalendarEntryRequest {
+  status?: 'planned' | 'completed' | 'dismissed';
+  scheduledDate?: string;
+  title?: string;
+  cueText?: string | null;
 }
 
 export interface HeatmapDayDto {
@@ -182,6 +308,66 @@ export interface InsightPointDto {
   pageNumber?: number | null;
 }
 
+export interface ContinueStudyingDto {
+  projectId: string;
+  courseName: string;
+  documentId: string;
+  documentTitle: string;
+  chunkId?: string | null;
+  pageNumber: number;
+  sessionId?: string | null;
+  sessionMode?: string | null;
+  readingQuestion?: string | null;
+  updatedAt: string;
+}
+
+export interface ConfidenceCalibrationDto {
+  sureAndRight: number;
+  sureAndMissed: number;
+  uncertainAndRight: number;
+  uncertainAndMissed: number;
+}
+
+export interface HelpLevelBreakdownDto {
+  none: number;
+  nudge: number;
+  clue: number;
+  full: number;
+}
+
+export interface TurningPointSummaryDto {
+  sessionId: string;
+  projectId: string;
+  courseName: string;
+  documentId: string;
+  documentTitle: string;
+  chunkId?: string | null;
+  pageNumber?: number | null;
+  beforeText: string;
+  afterText: string;
+  createdAt: string;
+}
+
+export interface OpenQuestionDto {
+  sessionId: string;
+  projectId: string;
+  courseName: string;
+  documentId: string;
+  documentTitle: string;
+  chunkId?: string | null;
+  pageNumber: number;
+  question: string;
+  createdAt: string;
+}
+
+export interface HowILearnDto {
+  calibration: ConfidenceCalibrationDto;
+  helpLevels: HelpLevelBreakdownDto;
+  turningPointsCount: number;
+  recentTurningPoints: TurningPointSummaryDto[];
+  openQuestions: OpenQuestionDto[];
+}
+
 export interface DashboardResponse {
   displayName: string;
   email: string;
@@ -201,6 +387,11 @@ export interface DashboardResponse {
   generalWeakPoints: GeneralInsightDto[];
   strongPoints: InsightPointDto[];
   detailedWeakPoints: InsightPointDto[];
+  continueStudying?: ContinueStudyingDto | null;
+  upcomingPlans: CalendarEntryDto[];
+  dueFlashcardsCount: number;
+  mostOverdueProjectId?: string | null;
+  howILearn: HowILearnDto;
 }
 
 export interface QuizAttemptSummaryDto {
