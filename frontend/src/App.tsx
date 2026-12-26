@@ -26,17 +26,21 @@ import { useAiPreferences } from './context/AiPreferencesContext';
 import { useAuth } from './context/AuthContext';
 import { useTheme } from './context/ThemeContext';
 import type {
+  CalendarEntryDto,
+  ContinueStudyingDto,
   DashboardResponse,
   DocumentDetailDto,
   DocumentSummaryDto,
   HealthResponse,
   HelpLevel,
   InsightPointDto,
+  OpenQuestionDto,
   ParkedThoughtDto,
   ProjectSummaryDto,
   StudyNoteDto,
   StudySessionDto,
   TurningPointDto,
+  TurningPointSummaryDto,
   UpdateProfileRequest,
 } from './types/models';
 
@@ -369,20 +373,76 @@ export default function App() {
     setLectureTab('reader');
   };
 
-  const handleJumpToInsight = async (insight: InsightPointDto) => {
-    if (insight.projectId !== selectedProjectId) {
-      setSelectedProjectId(insight.projectId);
+  const jumpToCourseDocument = async (
+    projectId: string,
+    documentId?: string | null,
+    chunkId?: string | null,
+    pageNumber?: number | null,
+    targetTab: LectureTab = 'reader',
+    targetTechnique: TechniqueKind = 'recall'
+  ) => {
+    if (projectId !== selectedProjectId) {
+      setSelectedProjectId(projectId);
     }
-    if (insight.documentId) {
-      const detail = await api.getDocument(insight.documentId);
+    if (documentId) {
+      const detail = await api.getDocument(documentId);
       setSelectedDocument(detail);
-      const targetChunkId = insight.chunkId ?? detail.chunks[0]?.id ?? null;
-      setSelectedChunkId(targetChunkId);
-      setHighlightedChunkId(targetChunkId);
-      setPdfViewPage(insight.pageNumber ?? 1);
+      const targetChunk = chunkId ?? detail.chunks[0]?.id ?? null;
+      setSelectedChunkId(targetChunk);
+      setHighlightedChunkId(targetChunk);
+      setPdfViewPage(pageNumber ?? 1);
     }
+    setInitialTechnique(targetTechnique);
     setActiveView('course');
-    setLectureTab('reader');
+    setLectureTab(targetTab);
+  };
+
+  const handleJumpToInsight = async (insight: InsightPointDto) => {
+    await jumpToCourseDocument(
+      insight.projectId,
+      insight.documentId,
+      insight.chunkId,
+      insight.pageNumber,
+      'reader'
+    );
+  };
+
+  const handleContinueStudying = async (item: ContinueStudyingDto) => {
+    await jumpToCourseDocument(
+      item.projectId,
+      item.documentId,
+      item.chunkId,
+      item.pageNumber,
+      'reader'
+    );
+  };
+
+  const handleOpenDueReview = async (projectId: string) => {
+    await jumpToCourseDocument(projectId, null, null, null, 'techniques', 'flashcards');
+  };
+
+  const handleJumpToCalendarEntry = async (entry: CalendarEntryDto) => {
+    await jumpToCourseDocument(
+      entry.projectId,
+      entry.documentId,
+      entry.chunkId,
+      1,
+      'reader'
+    );
+  };
+
+  const handleUpdateCalendarStatus = async (entryId: string, status: 'completed' | 'dismissed') => {
+    await api.patchCalendarEntry(entryId, { status });
+    await refreshDashboard();
+    notify(status === 'completed' ? 'Return plan marked complete' : 'Return plan dismissed');
+  };
+
+  const handleJumpToOpenQuestion = async (oq: OpenQuestionDto) => {
+    await jumpToCourseDocument(oq.projectId, oq.documentId, oq.chunkId, oq.pageNumber, 'reader');
+  };
+
+  const handleJumpToTurningPoint = async (tp: TurningPointSummaryDto) => {
+    await jumpToCourseDocument(tp.projectId, tp.documentId, tp.chunkId, tp.pageNumber, 'reader');
   };
 
   const handleCreateSession = async (goal: string, selectedChunkIds: string[]) => {
@@ -876,6 +936,12 @@ export default function App() {
             onUpdateDailyGoal={handleUpdateDailyGoal}
             onOpenSettings={() => setActiveView('settings')}
             onJumpToInsight={handleJumpToInsight}
+            onContinueStudying={handleContinueStudying}
+            onOpenDueReview={handleOpenDueReview}
+            onJumpToCalendarEntry={handleJumpToCalendarEntry}
+            onUpdateCalendarStatus={handleUpdateCalendarStatus}
+            onJumpToOpenQuestion={handleJumpToOpenQuestion}
+            onJumpToTurningPoint={handleJumpToTurningPoint}
           />
         )}
 

@@ -5,17 +5,31 @@ import {
   Award,
   BookOpen,
   Brain,
+  Calendar,
+  Check,
   ChevronDown,
   ChevronUp,
   Flame,
+  HelpCircle,
   Info,
+  Layers,
   NotebookPen,
+  Play,
   Settings,
+  Sparkles,
   Target,
   TrendingUp,
+  X,
 } from 'lucide-react';
 import { useTheme } from '../context/ThemeContext';
-import type { DashboardResponse, InsightPointDto } from '../types/models';
+import type {
+  CalendarEntryDto,
+  ContinueStudyingDto,
+  DashboardResponse,
+  InsightPointDto,
+  OpenQuestionDto,
+  TurningPointSummaryDto,
+} from '../types/models';
 import { ConstellationBrain } from './ConstellationBrain';
 
 interface DashboardHomeProps {
@@ -23,6 +37,12 @@ interface DashboardHomeProps {
   onUpdateDailyGoal: (goalPoints: number) => Promise<void>;
   onOpenSettings: () => void;
   onJumpToInsight: (insight: InsightPointDto) => Promise<void>;
+  onContinueStudying: (item: ContinueStudyingDto) => Promise<void>;
+  onOpenDueReview: (projectId: string) => Promise<void>;
+  onJumpToCalendarEntry: (entry: CalendarEntryDto) => Promise<void>;
+  onUpdateCalendarStatus: (entryId: string, status: 'completed' | 'dismissed') => Promise<void>;
+  onJumpToOpenQuestion: (q: OpenQuestionDto) => Promise<void>;
+  onJumpToTurningPoint: (tp: TurningPointSummaryDto) => Promise<void>;
 }
 
 const HEATMAP_COLORS_LIGHT = ['#eceae4', '#bde7dd', '#5cc5af', '#249c83', '#15846e'];
@@ -33,8 +53,15 @@ export function DashboardHome({
   onUpdateDailyGoal,
   onOpenSettings,
   onJumpToInsight,
+  onContinueStudying,
+  onOpenDueReview,
+  onJumpToCalendarEntry,
+  onUpdateCalendarStatus,
+  onJumpToOpenQuestion,
+  onJumpToTurningPoint,
 }: DashboardHomeProps) {
   const { theme } = useTheme();
+  const [dashTab, setDashTab] = useState<'overview' | 'how_i_learn'>('overview');
   const [showDetailedWeakPoints, setShowDetailedWeakPoints] = useState(false);
   const [showHeatmapInfo, setShowHeatmapInfo] = useState(false);
   const [editingGoal, setEditingGoal] = useState(false);
@@ -189,6 +216,198 @@ export function DashboardHome({
             </div>
           </div>
         </section>
+
+        {/* 1b. Continue Studying + Due Review & Return Plans Strip */}
+        {(dashboard?.continueStudying ||
+          (dashboard?.dueFlashcardsCount ?? 0) > 0 ||
+          (dashboard?.upcomingPlans?.length ?? 0) > 0) && (
+          <section className="grid lg:grid-cols-2 gap-5">
+            {dashboard?.continueStudying && (
+              <div
+                className="rounded-3xl border p-5 sm:p-6 flex flex-col justify-between gap-4"
+                style={{
+                  backgroundColor: 'var(--bg-surface)',
+                  borderColor: 'var(--border-subtle)',
+                }}
+              >
+                <div className="space-y-1.5">
+                  <div className="eyebrow-spark">Continue Studying</div>
+                  <h2 className="font-editorial text-2xl truncate" dir="auto">
+                    {dashboard.continueStudying.documentTitle}
+                  </h2>
+                  <div className="text-xs" style={{ color: 'var(--ink-muted)' }}>
+                    {dashboard.continueStudying.courseName} · Page {dashboard.continueStudying.pageNumber}
+                    {dashboard.continueStudying.sessionMode === 'guided' && ' · Active guided session'}
+                  </div>
+                  {dashboard.continueStudying.readingQuestion && (
+                    <div
+                      className="mt-2 rounded-xl border px-3 py-2 text-xs"
+                      style={{
+                        backgroundColor: 'var(--bg-elevated)',
+                        borderColor: 'var(--warm-border)',
+                        color: 'var(--ink-secondary)',
+                      }}
+                      dir="auto"
+                    >
+                      <span className="font-semibold" style={{ color: 'var(--warm)' }}>
+                        Still open:{' '}
+                      </span>
+                      {dashboard.continueStudying.readingQuestion}
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex items-center justify-end">
+                  <button
+                    type="button"
+                    onClick={() => void onContinueStudying(dashboard.continueStudying!)}
+                    className="btn-iris inline-flex items-center gap-1.5 px-5 py-2 text-xs uppercase cursor-pointer"
+                  >
+                    <Play className="h-3.5 w-3.5" />
+                    Resume
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div
+              className={`rounded-3xl border p-5 sm:p-6 space-y-4 ${
+                dashboard?.continueStudying ? '' : 'lg:col-span-2'
+              }`}
+              style={{
+                backgroundColor: 'var(--bg-surface)',
+                borderColor: 'var(--border-subtle)',
+              }}
+            >
+              <div className="flex items-center justify-between gap-3 flex-wrap">
+                <div className="flex items-center gap-2">
+                  <Layers className="h-4 w-4" style={{ color: 'var(--sage)' }} />
+                  <h2 className="font-editorial text-2xl">Review & Return Plans</h2>
+                </div>
+                {(dashboard?.dueFlashcardsCount ?? 0) > 0 && dashboard?.mostOverdueProjectId && (
+                  <button
+                    type="button"
+                    onClick={() => void onOpenDueReview(dashboard.mostOverdueProjectId!)}
+                    className="inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold cursor-pointer"
+                    style={{
+                      backgroundColor: 'var(--sage-soft)',
+                      borderColor: 'var(--sage-border)',
+                      color: 'var(--sage)',
+                    }}
+                  >
+                    <span>Review {dashboard.dueFlashcardsCount} due card{dashboard.dueFlashcardsCount === 1 ? '' : 's'}</span>
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+
+              {(dashboard?.upcomingPlans?.length ?? 0) === 0 ? (
+                <p className="text-xs" style={{ color: 'var(--ink-muted)' }}>
+                  No scheduled return plans yet. Wrap up a guided session to pick when to revisit a lecture.
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {dashboard!.upcomingPlans.slice(0, 3).map((plan) => (
+                    <div
+                      key={plan.id}
+                      className="rounded-2xl border px-3.5 py-2.5 flex items-center justify-between gap-3"
+                      style={{
+                        backgroundColor: 'var(--bg-canvas)',
+                        borderColor: 'var(--border-subtle)',
+                      }}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => void onJumpToCalendarEntry(plan)}
+                        className="text-left min-w-0 flex-1 cursor-pointer hover:opacity-85"
+                      >
+                        <div className="text-xs font-medium truncate" dir="auto">
+                          {plan.title}
+                        </div>
+                        <div className="text-[11px] flex items-center gap-1.5 mt-0.5 flex-wrap" style={{ color: 'var(--ink-muted)' }}>
+                          <Calendar className="h-3 w-3 shrink-0" />
+                          <span className="font-mono-tech">{plan.scheduledDate}</span>
+                          {plan.cueText && <span dir="auto">· {plan.cueText}</span>}
+                        </div>
+                      </button>
+
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          title="Mark return plan done"
+                          onClick={() => void onUpdateCalendarStatus(plan.id, 'completed')}
+                          className="p-1.5 rounded-lg border cursor-pointer hover:opacity-80"
+                          style={{ borderColor: 'var(--border-subtle)', color: 'var(--sage)' }}
+                        >
+                          <Check className="h-3 w-3" />
+                        </button>
+                        <button
+                          type="button"
+                          title="Dismiss"
+                          onClick={() => void onUpdateCalendarStatus(plan.id, 'dismissed')}
+                          className="p-1.5 rounded-lg border cursor-pointer hover:opacity-80"
+                          style={{ borderColor: 'var(--border-subtle)', color: 'var(--ink-muted)' }}
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </section>
+        )}
+
+        {/* Dashboard Insights View Switcher: Overview | How I Learn */}
+        <div className="flex items-center justify-between gap-3 flex-wrap">
+          <div
+            className="inline-flex rounded-full border p-1"
+            style={{
+              backgroundColor: 'var(--bg-surface)',
+              borderColor: 'var(--border-subtle)',
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => setDashTab('overview')}
+              className="px-4 py-1.5 rounded-full text-xs font-medium cursor-pointer transition"
+              style={
+                dashTab === 'overview'
+                  ? { backgroundColor: 'var(--accent)', color: '#ffffff' }
+                  : { color: 'var(--ink-secondary)' }
+              }
+            >
+              Overview
+            </button>
+            <button
+              type="button"
+              onClick={() => setDashTab('how_i_learn')}
+              className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-medium cursor-pointer transition"
+              style={
+                dashTab === 'how_i_learn'
+                  ? { backgroundColor: 'var(--accent)', color: '#ffffff' }
+                  : { color: 'var(--ink-secondary)' }
+              }
+            >
+              <Sparkles className="h-3 w-3" />
+              <span>How I Learn</span>
+              {((dashboard?.howILearn?.openQuestions?.length ?? 0) +
+                (dashboard?.howILearn?.turningPointsCount ?? 0)) > 0 && (
+                <span className="font-mono-tech text-[10px] opacity-80">
+                  ({(dashboard?.howILearn?.openQuestions?.length ?? 0) +
+                    (dashboard?.howILearn?.turningPointsCount ?? 0)})
+                </span>
+              )}
+            </button>
+          </div>
+          <span className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+            Activity & calibration patterns guide review — they are not formal grades
+          </span>
+        </div>
+
+        {dashTab === 'overview' && (
+          <>
 
         {/* 2. Weightless Metric Row (Scale for hierarchy, zero drop shadows) */}
         <section className="grid grid-cols-2 md:grid-cols-4 gap-4">
@@ -590,6 +809,195 @@ export function DashboardHome({
               ))}
             </div>
           </section>
+        )}
+          </>
+        )}
+
+        {/* HOW I LEARN TAB */}
+        {dashTab === 'how_i_learn' && (
+          <div className="space-y-6">
+            {/* Row 1: Confidence Calibration (Sure vs. Right) + AI Help Levels Used */}
+            <section className="grid lg:grid-cols-2 gap-6">
+              <div
+                className="rounded-3xl border p-6 sm:p-7 space-y-4"
+                style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+              >
+                <div>
+                  <div className="eyebrow-spark">Confidence Calibration</div>
+                  <h2 className="font-editorial text-2xl mt-1">Sure vs. Right</h2>
+                  <p className="text-xs mt-1" style={{ color: 'var(--ink-muted)' }}>
+                    Tracks your 1-tap confidence ratings during flashcard review to surface confident mistakes early.
+                  </p>
+                </div>
+
+                {(() => {
+                  const cal = dashboard?.howILearn?.calibration ?? {
+                    sureAndRight: 0,
+                    sureAndMissed: 0,
+                    uncertainAndRight: 0,
+                    uncertainAndMissed: 0,
+                  };
+                  const cells = [
+                    { label: 'Sure & Right', value: cal.sureAndRight, sub: 'Solid recall', color: 'var(--sage)' },
+                    { label: 'Sure & Missed', value: cal.sureAndMissed, sub: 'Confident mistakes — top priority', color: 'var(--danger)' },
+                    { label: 'Uncertain & Right', value: cal.uncertainAndRight, sub: 'Stronger than you felt', color: 'var(--accent)' },
+                    { label: 'Uncertain & Missed', value: cal.uncertainAndMissed, sub: 'Known gaps to revisit', color: 'var(--warm)' },
+                  ];
+                  return (
+                    <div className="grid grid-cols-2 gap-3">
+                      {cells.map((c) => (
+                        <div
+                          key={c.label}
+                          className="rounded-2xl border p-4 space-y-1"
+                          style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-subtle)' }}
+                        >
+                          <div className="text-[11px] font-semibold" style={{ color: c.color }}>
+                            {c.label}
+                          </div>
+                          <div className="font-editorial text-3xl">{c.value}</div>
+                          <div className="text-[10px]" style={{ color: 'var(--ink-muted)' }}>
+                            {c.sub}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  );
+                })()}
+              </div>
+
+              <div
+                className="rounded-3xl border p-6 sm:p-7 space-y-4"
+                style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+              >
+                <div>
+                  <div className="eyebrow-spark">Assistance Depth</div>
+                  <h2 className="font-editorial text-2xl mt-1">How Much Help You Used</h2>
+                  <p className="text-xs mt-1" style={{ color: 'var(--ink-muted)' }}>
+                    Highest AI help step reached per study session. You stay in control — the app never locks features.
+                  </p>
+                </div>
+
+                {(() => {
+                  const hl = dashboard?.howILearn?.helpLevels ?? { none: 0, nudge: 0, clue: 0, full: 0 };
+                  const total = Math.max(1, hl.none + hl.nudge + hl.clue + hl.full);
+                  const rows = [
+                    { label: 'Independent (No AI)', count: hl.none, color: 'var(--sage)' },
+                    { label: 'Nudge only', count: hl.nudge, color: 'var(--accent)' },
+                    { label: 'Clue', count: hl.clue, color: 'var(--warm)' },
+                    { label: 'Full Explanation', count: hl.full, color: 'var(--ink-secondary)' },
+                  ];
+                  return (
+                    <div className="space-y-3 pt-1">
+                      {rows.map((r) => {
+                        const pct = Math.round((r.count / total) * 100);
+                        return (
+                          <div key={r.label} className="space-y-1">
+                            <div className="flex items-center justify-between text-xs">
+                              <span style={{ color: 'var(--ink-secondary)' }}>{r.label}</span>
+                              <span className="font-mono-tech text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+                                {r.count} ({hl.none + hl.nudge + hl.clue + hl.full > 0 ? `${pct}%` : '0%'})
+                              </span>
+                            </div>
+                            <div className="h-2 rounded-full overflow-hidden" style={{ backgroundColor: 'var(--bg-hover)' }}>
+                              <div
+                                className="h-full rounded-full transition-all"
+                                style={{ width: `${r.count > 0 ? Math.max(6, pct) : 0}%`, backgroundColor: r.color }}
+                              />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
+              </div>
+            </section>
+
+            {/* Row 2: Recent Turning Points + Open Reading Questions */}
+            <section className="grid lg:grid-cols-2 gap-6 items-start">
+              <div
+                className="rounded-3xl border p-6 sm:p-7 space-y-4"
+                style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+              >
+                <div className="flex items-center justify-between">
+                  <h2 className="font-editorial text-2xl">Turning Points</h2>
+                  <span className="font-mono-tech text-xs" style={{ color: 'var(--warm)' }}>
+                    {dashboard?.howILearn?.turningPointsCount ?? 0} saved
+                  </span>
+                </div>
+
+                {(dashboard?.howILearn?.recentTurningPoints?.length ?? 0) === 0 ? (
+                  <p className="text-xs" style={{ color: 'var(--ink-muted)' }}>
+                    When you revise an initial guess after a nudge or source check and click{' '}
+                    <strong>Save Turning Point</strong>, both versions appear here so mistakes turn into durable memory.
+                  </p>
+                ) : (
+                  <div className="space-y-3">
+                    {dashboard!.howILearn.recentTurningPoints.map((tp, idx) => (
+                      <button
+                        key={`${tp.sessionId}-${idx}`}
+                        type="button"
+                        onClick={() => void onJumpToTurningPoint(tp)}
+                        className="w-full text-left rounded-2xl border p-4 space-y-2 cursor-pointer hover:opacity-90"
+                        style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-subtle)' }}
+                      >
+                        <div className="flex items-center justify-between text-[10px]" style={{ color: 'var(--ink-muted)' }}>
+                          <span className="truncate">{tp.courseName} · {tp.documentTitle}</span>
+                          {tp.pageNumber && <span className="font-mono-tech shrink-0">p.{tp.pageNumber}</span>}
+                        </div>
+                        <div className="text-xs line-through opacity-70" dir="auto" style={{ color: 'var(--danger)' }}>
+                          {tp.beforeText}
+                        </div>
+                        <div className="text-xs font-medium" dir="auto" style={{ color: 'var(--sage)' }}>
+                          → {tp.afterText}
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div
+                className="rounded-3xl border p-6 sm:p-7 space-y-4"
+                style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+              >
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <HelpCircle className="h-4 w-4" style={{ color: 'var(--warm)' }} />
+                    <h2 className="font-editorial text-2xl">Open Reading Questions</h2>
+                  </div>
+                </div>
+
+                {(dashboard?.howILearn?.openQuestions?.length ?? 0) === 0 ? (
+                  <p className="text-xs" style={{ color: 'var(--ink-muted)' }}>
+                    Unanswered questions pinned during Guided Sessions carry over here so you can resolve them next time.
+                  </p>
+                ) : (
+                  <div className="space-y-2.5">
+                    {dashboard!.howILearn.openQuestions.map((oq) => (
+                      <button
+                        key={oq.sessionId}
+                        type="button"
+                        onClick={() => void onJumpToOpenQuestion(oq)}
+                        className="w-full text-left rounded-2xl border p-4 flex items-center justify-between gap-3 cursor-pointer hover:opacity-90"
+                        style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-subtle)' }}
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-medium" dir="auto">
+                            "{oq.question}"
+                          </div>
+                          <div className="text-[11px] mt-1" style={{ color: 'var(--ink-muted)' }}>
+                            {oq.courseName} · {oq.documentTitle} · p.{oq.pageNumber}
+                          </div>
+                        </div>
+                        <ArrowRight className="h-4 w-4 shrink-0" style={{ color: 'var(--accent)' }} />
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </section>
+          </div>
         )}
       </div>
     </div>
