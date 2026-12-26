@@ -1027,6 +1027,8 @@ export default function App() {
                         canUseAiExplain={canUseAiExplain}
                         dashboard={dashboard}
                         onUpdateSession={handleUpdateGuidedSession}
+                        onSaveNote={handleSaveNote}
+                        onHelpLevelUsed={handleHelpLevelUsed}
                         onOpenWrapUp={() => setWrapUpOpen(true)}
                       />
                     ) : !skippedGuidedDocIds.has(selectedDocument.id) ? (
