@@ -1,14 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
-  AlertTriangle,
-  Bookmark,
-  BookmarkCheck,
+  BookOpen,
   Check,
   Copy,
-  ExternalLink,
   FileSearch,
   GripVertical,
   Highlighter,
+  Layers,
+  ListTree,
   Loader2,
   Maximize2,
   Minimize2,
@@ -26,11 +25,14 @@ import { useAiPreferences } from '../context/AiPreferencesContext';
 import type {
   DocumentChunkDto,
   DocumentDetailDto,
-  ExplainChunkRequest,
-  ExplainChunkResponse,
+  HelpLevel,
+  HighlightColor,
   StudyNoteDto,
   StudySessionDto,
 } from '../types/models';
+import { LectureOutlineDrawer } from './reader/LectureOutlineDrawer';
+import { HIGHLIGHT_SWATCHES, PassageBlock } from './reader/PassageBlock';
+import { SteppedAiPanel } from './reader/SteppedAiPanel';
 
 export type ReaderSplitMode = 'none' | 'notes' | 'pdf';
 
@@ -45,37 +47,63 @@ interface GlossaryEntry {
 interface FloatingSelection {
   text: string;
   chunk: DocumentChunkDto;
+  start?: number;
+  end?: number;
   x: number;
   y: number;
 }
 
 type InlineManualKind = 'Manual' | 'StoryMode' | 'GlossaryTerm';
 
+export interface SaveNotePayload {
+  chunk: DocumentChunkDto;
+  title: string;
+  contentMarkdown: string;
+  sourcePageNumber: number;
+  language: string;
+  sourceType?: string;
+  tags?: string[];
+  highlightColor?: HighlightColor | null;
+  highlightQuote?: string | null;
+  highlightStart?: number | null;
+  highlightEnd?: number | null;
+  inReviewQueue?: boolean;
+}
+
 interface ReaderViewProps {
   document: DocumentDetailDto | null;
   notes: StudyNoteDto[];
   sessions: StudySessionDto[];
+  defaultLanguage: 'ar' | 'en';
   selectedChunkId: string | null;
   highlightedChunkId: string | null;
   splitMode: ReaderSplitMode;
   pdfViewPage: number;
   zenMode: boolean;
+  guidedHeaderSlot?: ReactNode;
+  guidedOverlaySlot?: ReactNode;
   onToggleZen: () => void;
   onSelectChunk: (chunk: DocumentChunkDto) => void;
   onChangeSplitMode: (mode: ReaderSplitMode, page?: number) => void;
   onOpenPdfAtPage: (pageNumber: number) => void;
   onTriggerUpload: () => void;
-  onSaveNote: (payload: {
-    chunk: DocumentChunkDto;
-    title: string;
-    contentMarkdown: string;
-    sourcePageNumber: number;
-    language: string;
-    sourceType?: string;
-  }) => Promise<void>;
-  onUpdateNote: (noteId: string, title: string, content: string, version: number) => Promise<void>;
+  onSaveNote: (payload: SaveNotePayload) => Promise<void>;
+  onUpdateNote: (
+    noteId: string,
+    title: string,
+    content: string,
+    version: number,
+    extra?: { tags?: string[]; inReviewQueue?: boolean }
+  ) => Promise<void>;
   onDeleteNote: (noteId: string) => Promise<void>;
   onJumpToChunk: (chunkId: string, openPdfPage?: number) => void;
+  onHelpLevelUsed: (level: HelpLevel) => void;
+  onSaveTurningPoint: (payload: {
+    chunkId: string;
+    pageNumber: number;
+    beforeText: string;
+    afterText: string;
+  }) => Promise<void>;
   onNotify: (message: string) => void;
 }
 
@@ -83,11 +111,14 @@ export function ReaderView({
   document: doc,
   notes,
   sessions,
+  defaultLanguage,
   selectedChunkId,
   highlightedChunkId,
   splitMode,
   pdfViewPage,
   zenMode,
+  guidedHeaderSlot,
+  guidedOverlaySlot,
   onToggleZen,
   onSelectChunk,
   onChangeSplitMode,
@@ -97,10 +128,13 @@ export function ReaderView({
   onUpdateNote,
   onDeleteNote,
   onJumpToChunk,
+  onHelpLevelUsed,
+  onSaveTurningPoint,
   onNotify,
 }: ReaderViewProps) {
-  const { canUseAiExplain } = useAiPreferences();
+  const { canUseAiExplain, canUseAiHints, canUseClassmateProbe } = useAiPreferences();
 
+  const [outlineOpen, setOutlineOpen] = useState(false);
   const [selectedPageFilter, setSelectedPageFilter] = useState<number | 'all'>('all');
 
   // Cached PDF Blob per document + fresh object URL per page jump so PDF ALWAYS starts on pressed page
@@ -111,34 +145,27 @@ export function ReaderView({
   const [pdfError, setPdfError] = useState<string | null>(null);
 
   // Resizable right split pane width
-  const [splitPercent, setSplitPercent] = useState(44);
+  const [splitPercent, setSplitPercent] = useState(42);
   const splitContainerRef = useRef<HTMLDivElement>(null);
   const draggingRef = useRef(false);
 
-  // --- NON-AI INLINE ANNOTATION COMPOSER (Manual Note / 1-Line Summary / Glossary Term) ---
+  // Non-AI inline annotation composer
   const [manualComposeChunkId, setManualComposeChunkId] = useState<string | null>(null);
   const [manualKind, setManualKind] = useState<InlineManualKind>('Manual');
   const [manualTitle, setManualTitle] = useState('');
   const [manualBody, setManualBody] = useState('');
+  const [manualTags, setManualTags] = useState('');
   const [savingManual, setSavingManual] = useState(false);
 
-  // --- OPTIONAL AI EXPLANATION DRAWER (Only active if user opted into AI Explanations) ---
-  const [activeExplainChunkId, setActiveExplainChunkId] = useState<string | null>(null);
-  const [explainLanguage, setExplainLanguage] = useState<'ar' | 'en'>('ar');
-  const [explainMode, setExplainMode] = useState<ExplainChunkRequest['mode']>('explain_concept');
-  const [explainTerm, setExplainTerm] = useState('');
-  const [question, setQuestion] = useState('');
-  const [scope, setScope] = useState<'paragraph' | 'lecture'>('paragraph');
-  const explainRequest = useRef(0);
-  const [explaining, setExplaining] = useState(false);
-  const [explanationResult, setExplanationResult] = useState<ExplainChunkResponse | null>(null);
+  // Stepped AI panel state
+  const [activeAiPanel, setActiveAiPanel] = useState<{
+    chunkId: string;
+    tab: 'ai' | 'classmate';
+    term?: string;
+  } | null>(null);
   const [aiGlossary, setAiGlossary] = useState<GlossaryEntry[]>([]);
-  const [draftTitle, setDraftTitle] = useState('');
-  const [draftContent, setDraftContent] = useState('');
-  const [savingDraft, setSavingDraft] = useState(false);
-  const [justSavedAi, setJustSavedAi] = useState(false);
 
-  // Split Notes Pane quick-create & inline edit state
+  // Split Notes pane state
   const [showQuickNote, setShowQuickNote] = useState(false);
   const [quickTitle, setQuickTitle] = useState('');
   const [quickBody, setQuickBody] = useState('');
@@ -147,31 +174,29 @@ export function ReaderView({
   const [editNoteTitle, setEditNoteTitle] = useState('');
   const [editNoteBody, setEditNoteBody] = useState('');
   const [notesFilter, setNotesFilter] = useState<'all' | 'highlights' | 'glossary'>('all');
+  const [focusedSplitNoteId, setFocusedSplitNoteId] = useState<string | null>(null);
 
   // Floating text-selection popover
   const [floatingSel, setFloatingSel] = useState<FloatingSelection | null>(null);
 
   const chunkRefs = useRef<Record<string, HTMLElement | null>>({});
 
-  // Close AI explanation panel immediately if user opts out of AI mid-session
   useEffect(() => {
     if (!canUseAiExplain) {
-      setActiveExplainChunkId(null);
-      setExplanationResult(null);
+      setActiveAiPanel(null);
     }
   }, [canUseAiExplain]);
 
   useEffect(() => {
     setSelectedPageFilter('all');
     setManualComposeChunkId(null);
-    setActiveExplainChunkId(null);
-    setExplanationResult(null);
+    setActiveAiPanel(null);
     setFloatingSel(null);
+    setFocusedSplitNoteId(null);
     pdfBlobRef.current = null;
     setPdfIframeSrc(null);
   }, [doc?.id]);
 
-  // Smooth scroll when jumping from a note, mind map, or Ctrl+K
   useEffect(() => {
     if (!highlightedChunkId) return;
     setSelectedPageFilter('all');
@@ -233,7 +258,6 @@ export function ReaderView({
     };
   }, [doc?.id, doc?.originalFileName, splitMode, pdfViewPage]);
 
-  // Drag-to-resize split pane
   useEffect(() => {
     const onMove = (e: MouseEvent) => {
       if (!draggingRef.current || !splitContainerRef.current) return;
@@ -264,114 +288,6 @@ export function ReaderView({
     return () => window.removeEventListener('mousedown', onMouseDown);
   }, []);
 
-  // --- Non-AI Actions ---
-  const openManualComposer = (
-    chunk: DocumentChunkDto,
-    kind: InlineManualKind = 'Manual',
-    prefillTermOrQuote?: string
-  ) => {
-    onSelectChunk(chunk);
-    setActiveExplainChunkId(null);
-    setManualComposeChunkId(chunk.id);
-    setManualKind(kind);
-    setFloatingSel(null);
-
-    if (kind === 'GlossaryTerm') {
-      setManualTitle(prefillTermOrQuote ?? '');
-      setManualBody('');
-    } else if (kind === 'StoryMode') {
-      setManualTitle(`1-Line Summary · Page ${chunk.pageNumber}`);
-      setManualBody('');
-    } else {
-      setManualTitle(
-        prefillTermOrQuote
-          ? `${prefillTermOrQuote.slice(0, 48)} (p.${chunk.pageNumber})`
-          : `${chunk.heading || `Page ${chunk.pageNumber}`} — Note`
-      );
-      setManualBody(prefillTermOrQuote ? `> "${prefillTermOrQuote}"\n\n` : '');
-    }
-  };
-
-  const handleQuickHighlight = async (chunk: DocumentChunkDto, selectedQuote?: string) => {
-    setFloatingSel(null);
-    const quoteText = selectedQuote?.trim() || chunk.content.slice(0, 260).trim();
-    const title = selectedQuote
-      ? `Highlight: ${selectedQuote.slice(0, 48)}`
-      : `Highlight · ${chunk.heading || `Page ${chunk.pageNumber}`}`;
-
-    await onSaveNote({
-      chunk,
-      title,
-      contentMarkdown: `> ${quoteText}`,
-      sourcePageNumber: chunk.pageNumber,
-      language: /[\u0600-\u06FF]/.test(quoteText) ? 'ar' : 'en',
-      sourceType: 'Highlight',
-    });
-  };
-
-  // --- Optional AI Explanation Action ---
-  const runExplain = useCallback(
-    async (
-      chunk: DocumentChunkDto,
-      lang: 'ar' | 'en',
-      mode: ExplainChunkRequest['mode'],
-      term?: string,
-      nextScope: 'paragraph' | 'lecture' = 'paragraph',
-      lectureQuestion?: string
-    ) => {
-      onSelectChunk(chunk);
-      setManualComposeChunkId(null);
-      const seq = ++explainRequest.current;
-      setExplanationResult(null);
-      setScope(nextScope);
-      if (activeExplainChunkId !== chunk.id) setQuestion('');
-      setActiveExplainChunkId(chunk.id);
-      setExplainLanguage(lang);
-      setExplainMode(mode);
-      setExplainTerm(term ?? '');
-      setExplaining(true);
-      setJustSavedAi(false);
-      setFloatingSel(null);
-
-      try {
-        const res = await api.explainChunk(chunk.id, {
-          scope: nextScope, question: nextScope === 'lecture' ? lectureQuestion : undefined,
-          targetLanguage: lang,
-          mode,
-          selectedTerm: term?.trim() || undefined,
-        });
-        if (explainRequest.current !== seq) return;
-        setExplanationResult(res);
-        setDraftTitle(res.suggestedNoteTitle);
-        setDraftContent(res.explanation);
-
-        if (res.keyTerms.length > 0) {
-          setAiGlossary((prev) => {
-            const existing = new Set(prev.map((g) => g.term.toLowerCase()));
-            const additions: GlossaryEntry[] = [];
-            for (const t of res.keyTerms) {
-              if (!existing.has(t.toLowerCase())) {
-                existing.add(t.toLowerCase());
-                additions.push({
-                  term: t,
-                  chunkId: chunk.id,
-                  pageNumber: chunk.pageNumber,
-                  fromAi: true,
-                });
-              }
-            }
-            return [...additions, ...prev].slice(0, 12);
-          });
-        }
-      } catch (err) {
-        onNotify(err instanceof Error ? err.message : 'Optional AI explanation failed.');
-      } finally {
-        if (explainRequest.current === seq) setExplaining(false);
-      }
-    },
-    [onSelectChunk, onNotify, activeExplainChunkId]
-  );
-
   const activeChunk = useMemo(
     () => doc?.chunks.find((c) => c.id === selectedChunkId) ?? doc?.chunks[0] ?? null,
     [doc, selectedChunkId]
@@ -382,33 +298,48 @@ export function ReaderView({
     [notes, doc]
   );
 
+  const highlightsByChunk = useMemo(() => {
+    const map = new Map<string, StudyNoteDto[]>();
+    for (const n of docNotes) {
+      if (n.sourceType === 'Highlight' && n.chunkId) {
+        const list = map.get(n.chunkId) ?? [];
+        list.push(n);
+        map.set(n.chunkId, list);
+      }
+    }
+    return map;
+  }, [docNotes]);
+
+  const noteCountByChunk = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const n of docNotes) {
+      if (n.sourceType !== 'Highlight' && n.chunkId) {
+        map.set(n.chunkId, (map.get(n.chunkId) ?? 0) + 1);
+      }
+    }
+    return map;
+  }, [docNotes]);
+
+  const highlightedChunkIds = useMemo(() => new Set(highlightsByChunk.keys()), [highlightsByChunk]);
+  const notedChunkIds = useMemo(() => new Set(noteCountByChunk.keys()), [noteCountByChunk]);
+
+  const recalledChunkIds = useMemo(() => {
+    const set = new Set<string>();
+    for (const s of sessions) {
+      if (s.documentId === doc?.id && s.recallText?.trim()) {
+        for (const id of s.selectedChunkIds) set.add(id);
+        if (s.lastChunkId) set.add(s.lastChunkId);
+      }
+    }
+    return set;
+  }, [sessions, doc?.id]);
+
   const filteredSplitNotes = useMemo(() => {
     if (notesFilter === 'highlights') return docNotes.filter((n) => n.sourceType === 'Highlight');
     if (notesFilter === 'glossary') return docNotes.filter((n) => n.sourceType === 'GlossaryTerm');
     return docNotes;
   }, [docNotes, notesFilter]);
 
-  const highlightedChunkIds = useMemo(
-    () =>
-      new Set(
-        docNotes
-          .filter((n) => n.sourceType === 'Highlight' && n.chunkId)
-          .map((n) => n.chunkId!)
-      ),
-    [docNotes]
-  );
-
-  const notedChunkIds = useMemo(
-    () =>
-      new Set(
-        docNotes
-          .filter((n) => n.sourceType !== 'Highlight' && n.chunkId)
-          .map((n) => n.chunkId!)
-      ),
-    [docNotes]
-  );
-
-  // Glossary Ribbon combines persisted student-authored GlossaryTerm notes (100% Non-AI) + optional AI terms
   const glossaryEntries = useMemo<GlossaryEntry[]>(() => {
     const manualTerms: GlossaryEntry[] = docNotes
       .filter((n) => n.sourceType === 'GlossaryTerm' && n.chunkId)
@@ -419,9 +350,7 @@ export function ReaderView({
         pageNumber: n.sourcePageNumber ?? 1,
         fromAi: false,
       }));
-
     if (!canUseAiExplain) return manualTerms;
-
     const seen = new Set(manualTerms.map((g) => g.term.toLowerCase()));
     const combined = [...manualTerms];
     for (const item of aiGlossary) {
@@ -432,16 +361,6 @@ export function ReaderView({
     }
     return combined;
   }, [docNotes, aiGlossary, canUseAiExplain]);
-
-  const recalledChunkIds = useMemo(() => {
-    const set = new Set<string>();
-    for (const s of sessions) {
-      if (s.documentId === doc?.id && s.recallText?.trim()) {
-        for (const id of s.selectedChunkIds) set.add(id);
-      }
-    }
-    return set;
-  }, [sessions, doc?.id]);
 
   const availablePages = useMemo(() => {
     if (!doc) return [];
@@ -455,33 +374,133 @@ export function ReaderView({
       : doc.chunks.filter((c) => c.pageNumber === selectedPageFilter);
   }, [doc, selectedPageFilter]);
 
-  const studyStats = useMemo(() => {
-    const total = doc?.chunks.length ?? 0;
-    const highlighted = highlightedChunkIds.size;
-    const noted = notedChunkIds.size;
-    const recalled = recalledChunkIds.size;
-    const touched = new Set([...highlightedChunkIds, ...notedChunkIds, ...recalledChunkIds]).size;
-    return {
-      total,
-      highlighted,
-      noted,
-      recalled,
-      pct: total > 0 ? Math.round((touched / total) * 100) : 0,
-    };
-  }, [doc?.chunks.length, highlightedChunkIds, notedChunkIds, recalledChunkIds]);
+  const openManualComposer = (
+    chunk: DocumentChunkDto,
+    kind: InlineManualKind = 'Manual',
+    prefillQuote?: string
+  ) => {
+    onSelectChunk(chunk);
+    setActiveAiPanel(null);
+    setManualComposeChunkId(chunk.id);
+    setManualKind(kind);
+    setManualTags('');
+    setFloatingSel(null);
+
+    if (kind === 'GlossaryTerm') {
+      setManualTitle(prefillQuote ?? '');
+      setManualBody('');
+    } else if (kind === 'StoryMode') {
+      setManualTitle(`1-Line Summary · Page ${chunk.pageNumber}`);
+      setManualBody('');
+    } else {
+      setManualTitle(
+        prefillQuote
+          ? `${prefillQuote.slice(0, 48)} (p.${chunk.pageNumber})`
+          : `${chunk.heading || `Page ${chunk.pageNumber}`} — Note`
+      );
+      setManualBody(
+        prefillQuote
+          ? `> "${prefillQuote}"\n\n**What I make of it:** \n\n**I could use this when:** `
+          : ''
+      );
+    }
+  };
+
+  const handleQuickHighlight = async (
+    chunk: DocumentChunkDto,
+    color: HighlightColor,
+    selectedQuote?: string,
+    start?: number,
+    end?: number
+  ) => {
+    setFloatingSel(null);
+    const quoteText = selectedQuote?.trim() || chunk.content.slice(0, 180).trim();
+    const resolvedStart =
+      typeof start === 'number' && start >= 0 ? start : Math.max(0, chunk.content.indexOf(quoteText));
+    const resolvedEnd =
+      typeof end === 'number' && end > resolvedStart
+        ? end
+        : Math.min(chunk.content.length, resolvedStart + quoteText.length);
+
+    const existingCount = (highlightsByChunk.get(chunk.id) ?? []).length;
+
+    await onSaveNote({
+      chunk,
+      title: selectedQuote
+        ? `Highlight: ${selectedQuote.slice(0, 48)}`
+        : `Highlight · ${chunk.heading || `Page ${chunk.pageNumber}`}`,
+      contentMarkdown: `> ${quoteText}`,
+      sourcePageNumber: chunk.pageNumber,
+      language: /[\u0600-\u06FF]/.test(quoteText) ? 'ar' : 'en',
+      sourceType: 'Highlight',
+      highlightColor: color,
+      highlightQuote: quoteText,
+      highlightStart: resolvedStart,
+      highlightEnd: resolvedEnd,
+    });
+
+    if (existingCount >= 5) {
+      onNotify('6+ highlights on this passage — try writing one short takeaway in your own words.');
+    }
+  };
+
+  const handleSaveManualInline = async (chunk: DocumentChunkDto) => {
+    if (!manualTitle.trim() || !manualBody.trim()) return;
+    const parsedTags = manualTags
+      .split(',')
+      .map((t) => t.trim().replace(/^#/, ''))
+      .filter(Boolean);
+
+    setSavingManual(true);
+    try {
+      await onSaveNote({
+        chunk,
+        title: manualTitle.trim(),
+        contentMarkdown: manualBody.trim(),
+        sourcePageNumber: chunk.pageNumber,
+        language: /[\u0600-\u06FF]/.test(manualBody) ? 'ar' : 'en',
+        sourceType: manualKind,
+        tags: parsedTags.length > 0 ? parsedTags : undefined,
+        inReviewQueue: manualKind === 'GlossaryTerm',
+      });
+      setManualComposeChunkId(null);
+      setManualTitle('');
+      setManualBody('');
+      setManualTags('');
+    } finally {
+      setSavingManual(false);
+    }
+  };
 
   const handlePassageMouseUp = (chunk: DocumentChunkDto) => {
     const sel = window.getSelection();
     const text = sel?.toString().trim();
-    if (!sel || !text || text.length < 2 || text.length > 140) return;
+    if (!sel || !text || text.length < 2 || text.length > 260) return;
     const rect = sel.getRangeAt(0).getBoundingClientRect();
     if (rect.width === 0 && rect.height === 0) return;
 
+    const idx = chunk.content.indexOf(text);
     setFloatingSel({
       text,
       chunk,
-      x: Math.min(window.innerWidth - 260, Math.max(24, rect.left + rect.width / 2)),
-      y: Math.max(64, rect.top - 50),
+      start: idx >= 0 ? idx : undefined,
+      end: idx >= 0 ? idx + text.length : undefined,
+      x: Math.min(window.innerWidth - 280, Math.max(24, rect.left + rect.width / 2)),
+      y: Math.max(64, rect.top - 52),
+    });
+  };
+
+  const handleGlossaryTermsDiscovered = (terms: string[], chunk: DocumentChunkDto) => {
+    setAiGlossary((prev) => {
+      const existing = new Set(prev.map((g) => g.term.toLowerCase()));
+      const additions: GlossaryEntry[] = [];
+      for (const t of terms) {
+        if (!existing.has(t.toLowerCase())) {
+          existing.add(t.toLowerCase());
+          additions.push({ term: t, chunkId: chunk.id, pageNumber: chunk.pageNumber, fromAi: true });
+        }
+      }
+      return [...additions, ...prev].slice(0, 12);
     });
   };
 
@@ -500,14 +519,13 @@ export function ReaderView({
         </div>
         <h2 className="font-editorial text-2xl font-medium">No lecture open yet</h2>
         <p className="text-xs mt-2 max-w-md leading-relaxed" style={{ color: 'var(--ink-secondary)' }}>
-          Import a PDF lecture or pick one from the sidebar to read, highlight, build your own
-          glossary & margin notes, and compare directly with the original PDF.
+          Import a PDF lecture or pick one from the sidebar to read, highlight inline, build your own
+          glossary & margin notes, and view the original PDF side by side.
         </p>
         <button
           type="button"
           onClick={onTriggerUpload}
-          className="mt-5 rounded-xl px-4 py-2 text-xs font-medium text-white cursor-pointer"
-          style={{ backgroundColor: 'var(--accent)' }}
+          className="btn-iris mt-5 px-5 py-2 text-xs uppercase cursor-pointer"
         >
           Import Lecture PDF
         </button>
@@ -520,11 +538,11 @@ export function ReaderView({
 
   return (
     <div ref={splitContainerRef} className="flex-1 flex min-h-0 overflow-hidden relative">
-      {/* Floating Text-Selection Toolbar: Non-AI Study Actions First + Optional Ask AI */}
+      {/* Floating Text-Selection Toolbar */}
       {floatingSel && (
         <div
           data-selection-toolbar="true"
-          className="fixed z-40 -translate-x-1/2 flex items-center gap-0.5 rounded-full border px-2 py-1.5 shadow-xl"
+          className="fixed z-40 -translate-x-1/2 flex items-center gap-1 rounded-full border px-2.5 py-1.5 shadow-xl"
           style={{
             left: `${floatingSel.x}px`,
             top: `${floatingSel.y}px`,
@@ -533,21 +551,35 @@ export function ReaderView({
             borderColor: 'var(--border-strong)',
           }}
         >
-          <button
-            type="button"
-            onClick={() => void handleQuickHighlight(floatingSel.chunk, floatingSel.text)}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium hover:opacity-85 cursor-pointer"
-          >
-            <Highlighter className="h-3 w-3" style={{ color: '#f59e0b' }} />
-            Highlight
-          </button>
+          {/* 4-color inline highlight swatches */}
+          <span className="inline-flex items-center gap-1 px-1">
+            <Highlighter className="h-3 w-3 opacity-75" />
+            {HIGHLIGHT_SWATCHES.map((sw) => (
+              <button
+                key={sw.key}
+                type="button"
+                title={sw.label}
+                onClick={() =>
+                  void handleQuickHighlight(
+                    floatingSel.chunk,
+                    sw.key,
+                    floatingSel.text,
+                    floatingSel.start,
+                    floatingSel.end
+                  )
+                }
+                className="h-3 w-3 rounded-full cursor-pointer transition-transform hover:scale-125 border border-black/20"
+                style={{ backgroundColor: sw.dot }}
+              />
+            ))}
+          </span>
 
           <span className="opacity-25">|</span>
 
           <button
             type="button"
             onClick={() => openManualComposer(floatingSel.chunk, 'Manual', floatingSel.text)}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium hover:opacity-85 cursor-pointer"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] font-medium hover:opacity-85 cursor-pointer"
           >
             <PenLine className="h-3 w-3" />
             Note
@@ -558,10 +590,10 @@ export function ReaderView({
           <button
             type="button"
             onClick={() => openManualComposer(floatingSel.chunk, 'GlossaryTerm', floatingSel.text)}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium hover:opacity-85 cursor-pointer"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] font-medium hover:opacity-85 cursor-pointer"
           >
-            <Tag className="h-3 w-3" />
-            Define
+            <Layers className="h-3 w-3" />
+            Card
           </button>
 
           {canUseAiExplain && (
@@ -569,11 +601,15 @@ export function ReaderView({
               <span className="opacity-25">|</span>
               <button
                 type="button"
-                onClick={() =>
-                  void runExplain(floatingSel.chunk, 'ar', 'explain_term', floatingSel.text)
-                }
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium hover:opacity-85 cursor-pointer"
-                style={{ color: '#93c5fd' }}
+                onClick={() => {
+                  const sel = floatingSel;
+                  setFloatingSel(null);
+                  setManualComposeChunkId(null);
+                  onSelectChunk(sel.chunk);
+                  setActiveAiPanel({ chunkId: sel.chunk.id, tab: 'ai', term: sel.text });
+                }}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] font-medium hover:opacity-85 cursor-pointer"
+                style={{ color: '#c4b5fd' }}
               >
                 <Sparkles className="h-3 w-3" />
                 Ask AI
@@ -589,7 +625,7 @@ export function ReaderView({
               setFloatingSel(null);
               onNotify('Copied quote to clipboard');
             }}
-            className="p-1.5 rounded-full hover:opacity-85 cursor-pointer"
+            className="p-1 rounded-full hover:opacity-85 cursor-pointer"
             title="Copy selected text"
           >
             <Copy className="h-3 w-3" />
@@ -614,57 +650,69 @@ export function ReaderView({
         </button>
       )}
 
-      {/* Primary Reading Canvas */}
+      {/* Collapsible Lecture Outline Drawer (Bird's-Eye View) */}
+      {outlineOpen && !zenMode && (
+        <LectureOutlineDrawer
+          chunks={doc.chunks}
+          selectedChunkId={selectedChunkId}
+          highlightedChunkIds={highlightedChunkIds}
+          notedChunkIds={notedChunkIds}
+          recalledChunkIds={recalledChunkIds}
+          onSelectChunk={(chunkId) => {
+            setSelectedPageFilter('all');
+            onJumpToChunk(chunkId);
+          }}
+          onClose={() => setOutlineOpen(false)}
+        />
+      )}
+
+      {/* Primary Reading Column */}
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
+        {/* Compact Reader Toolbar */}
         {!zenMode && (
           <div
-            className="px-5 py-2.5 border-b flex flex-wrap items-center justify-between gap-3"
+            className="px-5 py-2.5 border-b flex flex-wrap items-center justify-between gap-2 shrink-0"
             style={{
               backgroundColor: 'var(--bg-canvas)',
               borderColor: 'var(--border-subtle)',
             }}
           >
-            {/* Non-AI Study Progress Meter */}
-            <div className="flex items-center gap-3 text-[11px]">
-              <span className="font-medium" style={{ color: 'var(--ink-secondary)' }}>
-                Study Progress
-              </span>
-              <div
-                className="w-20 h-1.5 rounded-full overflow-hidden"
-                style={{ backgroundColor: 'var(--bg-hover)' }}
+            <div className="flex items-center gap-2 min-w-0">
+              <button
+                type="button"
+                onClick={() => setOutlineOpen((v) => !v)}
+                className="inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-medium cursor-pointer transition"
+                style={
+                  outlineOpen
+                    ? {
+                        backgroundColor: 'var(--accent-soft)',
+                        borderColor: 'var(--accent-border)',
+                        color: 'var(--accent)',
+                      }
+                    : {
+                        backgroundColor: 'var(--bg-surface)',
+                        borderColor: 'var(--border-subtle)',
+                        color: 'var(--ink-secondary)',
+                      }
+                }
               >
-                <div
-                  className="h-full rounded-full transition-all duration-300"
-                  style={{
-                    width: `${Math.max(4, studyStats.pct)}%`,
-                    backgroundColor: studyStats.recalled > 0 ? 'var(--sage)' : 'var(--accent)',
-                  }}
-                />
-              </div>
-              <div className="hidden xl:flex items-center gap-2" style={{ color: 'var(--ink-muted)' }}>
-                <span>{studyStats.highlighted} Highlights</span>
-                <span>·</span>
-                <span>{studyStats.noted} Notes</span>
-                <span>·</span>
-                <span>{studyStats.recalled} Recalled</span>
-              </div>
-            </div>
+                <ListTree className="h-3.5 w-3.5" />
+                <span>Outline</span>
+              </button>
 
-            {/* Right Controls: Page filter + 3-way Split Switcher (Single / Split Notes / PDF p.N) + Zen */}
-            <div className="flex items-center gap-2 flex-wrap">
               <select
-                value={selectedPageFilter}
+                value={selectedPageFilter === 'all' ? 'all' : String(selectedPageFilter)}
                 onChange={(e) =>
                   setSelectedPageFilter(e.target.value === 'all' ? 'all' : Number(e.target.value))
                 }
-                className="rounded-lg border px-2.5 py-1 text-xs focus:outline-none cursor-pointer"
+                className="rounded-xl border px-2.5 py-1.5 text-[11px] font-mono-tech focus:outline-none cursor-pointer"
                 style={{
                   backgroundColor: 'var(--bg-surface)',
                   borderColor: 'var(--border-subtle)',
-                  color: 'var(--ink-primary)',
+                  color: 'var(--ink-secondary)',
                 }}
               >
-                <option value="all">All Pages ({doc.pageCount})</option>
+                <option value="all">All pages ({availablePages.length})</option>
                 {availablePages.map((p) => (
                   <option key={p} value={p}>
                     Page {p}
@@ -672,686 +720,317 @@ export function ReaderView({
                 ))}
               </select>
 
-              <div
-                className="inline-flex items-center rounded-xl border p-0.5 text-xs"
-                style={{
-                  backgroundColor: 'var(--bg-sidebar)',
-                  borderColor: 'var(--border-subtle)',
-                }}
+              <span className="text-[11px] truncate hidden md:inline" dir="auto" style={{ color: 'var(--ink-muted)' }}>
+                {doc.title} · {doc.chunks.length} passages
+              </span>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => onChangeSplitMode(splitMode === 'notes' ? 'none' : 'notes')}
+                className="inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-medium cursor-pointer"
+                style={
+                  splitMode === 'notes'
+                    ? {
+                        backgroundColor: 'var(--accent-soft)',
+                        borderColor: 'var(--accent-border)',
+                        color: 'var(--accent)',
+                      }
+                    : {
+                        backgroundColor: 'var(--bg-surface)',
+                        borderColor: 'var(--border-subtle)',
+                        color: 'var(--ink-secondary)',
+                      }
+                }
               >
-                <button
-                  type="button"
-                  onClick={() => onChangeSplitMode('none')}
-                  className="px-2.5 py-1 rounded-lg text-[11px] font-medium transition cursor-pointer"
-                  style={
-                    splitMode === 'none'
-                      ? { backgroundColor: 'var(--bg-surface)', color: 'var(--ink-primary)' }
-                      : { color: 'var(--ink-muted)' }
-                  }
-                >
-                  Single
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onChangeSplitMode(splitMode === 'notes' ? 'none' : 'notes')}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium transition cursor-pointer"
-                  style={
-                    splitMode === 'notes'
-                      ? { backgroundColor: 'var(--bg-surface)', color: 'var(--accent)' }
-                      : { color: 'var(--ink-secondary)' }
-                  }
-                >
-                  <NotebookPen className="h-3 w-3" />
-                  Split Notes ({docNotes.length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    splitMode === 'pdf'
-                      ? onChangeSplitMode('none')
-                      : onOpenPdfAtPage(currentContextPage)
-                  }
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium transition cursor-pointer"
-                  style={
-                    splitMode === 'pdf'
-                      ? { backgroundColor: 'var(--bg-surface)', color: 'var(--accent)' }
-                      : { color: 'var(--ink-secondary)' }
-                  }
-                >
-                  <FileSearch className="h-3 w-3" />
-                  PDF p.{splitMode === 'pdf' ? pdfViewPage : currentContextPage}
-                </button>
-              </div>
+                <NotebookPen className="h-3.5 w-3.5" />
+                <span>Split Notes ({docNotes.length})</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  splitMode === 'pdf'
+                    ? onChangeSplitMode('none')
+                    : onOpenPdfAtPage(currentContextPage)
+                }
+                className="inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-medium cursor-pointer"
+                style={
+                  splitMode === 'pdf'
+                    ? {
+                        backgroundColor: 'var(--accent-soft)',
+                        borderColor: 'var(--accent-border)',
+                        color: 'var(--accent)',
+                      }
+                    : {
+                        backgroundColor: 'var(--bg-surface)',
+                        borderColor: 'var(--border-subtle)',
+                        color: 'var(--ink-secondary)',
+                      }
+                }
+              >
+                <FileSearch className="h-3.5 w-3.5" />
+                <span>Original PDF</span>
+              </button>
 
               <button
                 type="button"
                 onClick={onToggleZen}
-                title="Zen Focus Mode"
-                className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-medium transition cursor-pointer"
+                title="Zen reading mode"
+                className="p-1.5 rounded-xl border cursor-pointer"
                 style={{
                   backgroundColor: 'var(--bg-surface)',
                   borderColor: 'var(--border-subtle)',
-                  color: 'var(--ink-secondary)',
+                  color: 'var(--ink-muted)',
                 }}
               >
                 <Maximize2 className="h-3.5 w-3.5" />
-                Zen
               </button>
             </div>
           </div>
         )}
 
-        {/* Editorial Document Flow */}
-        <div className="flex-1 overflow-y-auto px-6 sm:px-10 lg:px-12 py-9">
-          <article className="max-w-[740px] mx-auto">
-            <header className="mb-8 pb-6 border-b" style={{ borderColor: 'var(--border-subtle)' }}>
-              <div className="flex items-center gap-2 text-xs mb-2" style={{ color: 'var(--ink-muted)' }}>
-                <span>{doc.originalFileName}</span>
-                <span>·</span>
-                <span>{doc.pageCount} pages</span>
-                <span>·</span>
-                <span>{doc.chunks.length} passages</span>
-              </div>
-              <h1 className="font-editorial text-3xl sm:text-4xl font-medium leading-tight" dir="auto">
-                {doc.title}
-              </h1>
+        {/* Guided Session Header Slot (Start card or active Session Bar — ONLY when guidedSessions enabled) */}
+        {guidedHeaderSlot}
 
-              {/* Persisted Student Glossary Ribbon (Non-AI First) */}
-              {glossaryEntries.length > 0 && (
-                <div className="mt-5 flex flex-wrap items-center gap-1.5">
-                  <span
-                    className="inline-flex items-center gap-1 text-[11px] font-medium mr-1"
-                    style={{ color: 'var(--ink-muted)' }}
-                  >
-                    <Tag className="h-3 w-3" />
-                    Glossary:
+        {/* Guided Session Overlay Slot (e.g., Wrap-Up view with text hidden) OR Reading Stream */}
+        {guidedOverlaySlot ? (
+          guidedOverlaySlot
+        ) : (
+          <div className="flex-1 overflow-y-auto px-6 sm:px-10 py-8">
+            <div className="max-w-3xl mx-auto space-y-6">
+              {/* Lecture Title & Glossary Ribbon */}
+              <header className="space-y-3 pb-4 border-b" style={{ borderColor: 'var(--border-subtle)' }}>
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="eyebrow-spark">Study Reader</span>
+                  <span className="font-mono-tech text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+                    {doc.pageCount} pages · {docNotes.length} notes · {highlightedChunkIds.size} highlighted
                   </span>
-                  {glossaryEntries.map((item) => (
-                    <button
-                      key={`${item.term}-${item.chunkId}`}
-                      type="button"
-                      title={item.definition || `Jump to Page ${item.pageNumber}`}
-                      onClick={() =>
-                        chunkRefs.current[item.chunkId]?.scrollIntoView({
-                          behavior: 'smooth',
-                          block: 'center',
-                        })
-                      }
-                      className="font-mono-tech text-[11px] px-2 py-0.5 rounded-md border transition cursor-pointer hover:opacity-80"
-                      style={{
-                        backgroundColor: item.fromAi ? 'var(--accent-soft)' : 'var(--sage-soft)',
-                        borderColor: item.fromAi ? 'var(--accent-border)' : 'var(--sage-border)',
-                        color: item.fromAi ? 'var(--accent)' : 'var(--sage)',
-                      }}
-                    >
-                      {item.term} · p.{item.pageNumber}
-                    </button>
-                  ))}
                 </div>
-              )}
+                <h1 className="font-editorial text-3xl sm:text-4xl" dir="auto">
+                  {doc.title}
+                </h1>
 
-              <p className="mt-4 text-xs" style={{ color: 'var(--ink-muted)' }}>
-                Select any text to <strong>Highlight</strong>, <strong>Add Note</strong>, or{' '}
-                <strong>Define Term</strong> in your own words
-                {canUseAiExplain ? ' — or use optional Ask AI when you want a second perspective.' : '.'}
-              </p>
-            </header>
+                {glossaryEntries.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                    <span className="text-[10px] uppercase tracking-wider mr-1" style={{ color: 'var(--ink-muted)' }}>
+                      Glossary:
+                    </span>
+                    {glossaryEntries.slice(0, 10).map((g) => (
+                      <button
+                        key={`${g.term}-${g.chunkId}`}
+                        type="button"
+                        onClick={() => onJumpToChunk(g.chunkId)}
+                        title={g.definition || `Jump to p.${g.pageNumber}`}
+                        className="inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] cursor-pointer"
+                        style={{
+                          backgroundColor: g.fromAi ? 'var(--accent-soft)' : 'var(--bg-surface)',
+                          borderColor: g.fromAi ? 'var(--accent-border)' : 'var(--border-subtle)',
+                          color: g.fromAi ? 'var(--accent)' : 'var(--ink-secondary)',
+                        }}
+                      >
+                        <Tag className="h-2.5 w-2.5" />
+                        <span>{g.term}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </header>
 
-            {doc.status === 'Failed' && (
-              <div
-                className="mb-6 rounded-2xl border p-4 text-xs flex items-start gap-2.5"
-                style={{
-                  backgroundColor: 'var(--danger-soft)',
-                  borderColor: 'var(--danger)',
-                  color: 'var(--danger)',
-                }}
-              >
-                <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
-                <div>
-                  <div className="font-semibold">Extraction failed</div>
-                  <p className="mt-1 opacity-90">{doc.errorMessage}</p>
-                </div>
-              </div>
-            )}
+              {/* Passages grouped with page dividers */}
+              <div className="space-y-4">
+                {visibleChunks.map((chunk, idx) => {
+                  const prevPage = idx > 0 ? visibleChunks[idx - 1].pageNumber : null;
+                  const showPageDivider = prevPage !== chunk.pageNumber;
+                  const isManualOpen = manualComposeChunkId === chunk.id;
+                  const isAiOpen = activeAiPanel?.chunkId === chunk.id;
 
-            <div className="space-y-6">
-              {visibleChunks.map((chunk, idx) => {
-                const prevPage = idx > 0 ? visibleChunks[idx - 1].pageNumber : null;
-                const showPageDivider = prevPage !== chunk.pageNumber;
-                const isHighlightedTarget = chunk.id === highlightedChunkId;
-                const isSelected = chunk.id === selectedChunkId;
-                const isManualOpen = manualComposeChunkId === chunk.id;
-                const isExplainOpen = canUseAiExplain && activeExplainChunkId === chunk.id;
-
-                const isRecalled = recalledChunkIds.has(chunk.id);
-                const isNoted = notedChunkIds.has(chunk.id);
-                const hasHighlight = highlightedChunkIds.has(chunk.id);
-
-                const stageDotColor = isRecalled
-                  ? 'var(--sage)'
-                  : isNoted
-                    ? 'var(--accent)'
-                    : hasHighlight
-                      ? 'var(--warm)'
-                      : 'var(--border-strong)';
-
-                const stageLabel = isRecalled
-                  ? 'Recalled'
-                  : isNoted
-                    ? 'Noted'
-                    : hasHighlight
-                      ? 'Highlighted'
-                      : null;
-
-                return (
-                  <div key={chunk.id}>
-                    {showPageDivider && (
-                      <div className="flex items-center gap-3 my-6">
-                        <div className="flex-1 h-px" style={{ backgroundColor: 'var(--border-subtle)' }} />
-                        <button
-                          type="button"
-                          onClick={() => onOpenPdfAtPage(chunk.pageNumber)}
-                          title={`Open original PDF starting at Page ${chunk.pageNumber}`}
-                          className="font-mono-tech text-[11px] px-2.5 py-0.5 rounded-full border transition cursor-pointer hover:opacity-80"
-                          style={{
-                            backgroundColor: 'var(--bg-elevated)',
-                            borderColor: 'var(--border-subtle)',
-                            color: 'var(--ink-muted)',
-                          }}
-                        >
-                          Page {chunk.pageNumber} · Open PDF
-                        </button>
-                        <div className="flex-1 h-px" style={{ backgroundColor: 'var(--border-subtle)' }} />
-                      </div>
-                    )}
-
-                    <section
-                      ref={(el) => {
-                        chunkRefs.current[chunk.id] = el;
-                      }}
-                      onClick={() => onSelectChunk(chunk)}
-                      onMouseUp={() => handlePassageMouseUp(chunk)}
-                      className={`group relative rounded-2xl px-5 py-4 border transition ${
-                        isHighlightedTarget ? 'citation-pulse' : ''
-                      }`}
-                      style={{
-                        backgroundColor:
-                          isHighlightedTarget || isManualOpen || isExplainOpen || isSelected
-                            ? 'var(--bg-surface)'
-                            : hasHighlight
-                              ? 'var(--warm-soft)'
-                              : 'transparent',
-                        borderColor: isHighlightedTarget
-                          ? 'var(--warm)'
-                          : isManualOpen || isExplainOpen || isSelected
-                            ? 'var(--border-strong)'
-                            : hasHighlight
-                              ? 'var(--warm-border)'
-                              : 'transparent',
-                      }}
-                    >
-                      <div className="flex items-center justify-between gap-2 mb-2 min-h-[24px]">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span
-                            className="h-2 w-2 rounded-full shrink-0"
-                            style={{ backgroundColor: stageDotColor }}
-                          />
-                          {chunk.heading && (
-                            <h3
-                              className="text-xs font-semibold truncate"
-                              dir="auto"
-                              style={{ color: 'var(--ink-secondary)' }}
-                            >
-                              {chunk.heading}
-                            </h3>
-                          )}
-                          {stageLabel && (
-                            <span
-                              className="text-[10px] font-medium px-1.5 py-0.5 rounded"
-                              style={{
-                                backgroundColor: 'var(--bg-elevated)',
-                                color: stageDotColor,
-                              }}
-                            >
-                              {stageLabel}
-                            </span>
-                          )}
-                          {chunk.needsOcr && (
-                            <span
-                              className="text-[10px] font-medium px-2 py-0.5 rounded-full"
-                              style={{ backgroundColor: 'var(--warm-soft)', color: 'var(--warm)' }}
-                            >
-                              Image Page
-                            </span>
-                          )}
-                        </div>
-
-                        {/* Whisper-quiet Hover Actions: Non-AI Primary + Optional AI */}
-                        <div
-                          className={`flex items-center gap-1 transition-opacity ${
-                            isManualOpen || isExplainOpen || isSelected
-                              ? 'opacity-100'
-                              : 'opacity-0 group-hover:opacity-100'
-                          }`}
-                        >
+                  return (
+                    <div key={chunk.id} className="space-y-3">
+                      {showPageDivider && (
+                        <div className="flex items-center gap-3 pt-2">
+                          <div className="h-px flex-1" style={{ backgroundColor: 'var(--border-subtle)' }} />
                           <button
                             type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              openManualComposer(chunk, 'Manual');
-                            }}
-                            className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium text-white cursor-pointer"
-                            style={{ backgroundColor: 'var(--accent)' }}
-                          >
-                            <PenLine className="h-3 w-3" />
-                            Add Note
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              void handleQuickHighlight(chunk);
-                            }}
-                            title="Highlight this passage"
-                            className="inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium cursor-pointer"
+                            onClick={() => onOpenPdfAtPage(chunk.pageNumber)}
+                            className="inline-flex items-center gap-1.5 rounded-full border px-3 py-0.5 text-[10px] font-mono-tech uppercase tracking-wider cursor-pointer hover:opacity-85"
                             style={{
-                              backgroundColor: 'var(--bg-elevated)',
-                              borderColor: 'var(--border-subtle)',
-                              color: hasHighlight ? 'var(--warm)' : 'var(--ink-secondary)',
-                            }}
-                          >
-                            <Highlighter className="h-3 w-3" />
-                            {hasHighlight ? 'Marked' : 'Highlight'}
-                          </button>
-
-                          {canUseAiExplain && (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                void runExplain(chunk, 'ar', 'explain_concept');
-                              }}
-                              title="Optional AI explanation"
-                              className="inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium cursor-pointer"
-                              style={{
-                                backgroundColor: 'var(--accent-soft)',
-                                borderColor: 'var(--accent-border)',
-                                color: 'var(--accent)',
-                              }}
-                            >
-                              <Sparkles className="h-3 w-3" />
-                              Ask AI
-                            </button>
-                          )}
-
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onSelectChunk(chunk);
-                              onOpenPdfAtPage(chunk.pageNumber);
-                            }}
-                            title={`Open original PDF directly at Page ${chunk.pageNumber}`}
-                            className="inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] cursor-pointer"
-                            style={{
-                              backgroundColor: 'var(--bg-elevated)',
+                              backgroundColor: 'var(--bg-surface)',
                               borderColor: 'var(--border-subtle)',
                               color: 'var(--ink-muted)',
                             }}
                           >
-                            <ExternalLink className="h-3 w-3" />
-                            p.{chunk.pageNumber}
+                            <BookOpen className="h-2.5 w-2.5" />
+                            Page {chunk.pageNumber} · Open PDF
                           </button>
-                        </div>
-                      </div>
-
-                      <p
-                        dir="auto"
-                        className="text-[15px] leading-[1.82] whitespace-pre-wrap select-text"
-                        style={{ color: 'var(--ink-primary)' }}
-                      >
-                        {chunk.content}
-                      </p>
-
-                      {/* PRIMARY NON-AI INLINE ANNOTATION COMPOSER */}
-                      {isManualOpen && (
-                        <div
-                          onClick={(e) => e.stopPropagation()}
-                          className="mt-5 rounded-2xl border p-4 sm:p-5 space-y-3"
-                          style={{
-                            backgroundColor: 'var(--bg-elevated)',
-                            borderColor: 'var(--border-strong)',
-                          }}
-                        >
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex items-center gap-1.5">
-                              {(
-                                [
-                                  ['Manual', 'Margin Note'],
-                                  ['StoryMode', '1-Line Summary'],
-                                  ['GlossaryTerm', 'Glossary Term'],
-                                ] as const
-                              ).map(([kind, label]) => (
-                                <button
-                                  key={kind}
-                                  type="button"
-                                  onClick={() => setManualKind(kind)}
-                                  className="px-2.5 py-1 rounded-lg text-[11px] font-medium transition cursor-pointer"
-                                  style={
-                                    manualKind === kind
-                                      ? { backgroundColor: 'var(--accent)', color: '#ffffff' }
-                                      : {
-                                          backgroundColor: 'var(--bg-surface)',
-                                          color: 'var(--ink-secondary)',
-                                        }
-                                  }
-                                >
-                                  {label}
-                                </button>
-                              ))}
-                            </div>
-
-                            <button
-                              type="button"
-                              onClick={() => setManualComposeChunkId(null)}
-                              className="p-1 rounded-lg cursor-pointer"
-                              style={{ color: 'var(--ink-muted)' }}
-                            >
-                              <X className="h-4 w-4" />
-                            </button>
-                          </div>
-
-                          <input
-                            type="text"
-                            dir="auto"
-                            value={manualTitle}
-                            onChange={(e) => setManualTitle(e.target.value)}
-                            placeholder={
-                              manualKind === 'GlossaryTerm'
-                                ? 'Technical term (e.g. Elasticity)'
-                                : 'Note title...'
-                            }
-                            className="w-full rounded-xl border px-3 py-2 text-xs font-semibold focus:outline-none"
-                            style={{
-                              backgroundColor: 'var(--bg-surface)',
-                              borderColor: 'var(--border-subtle)',
-                              color: 'var(--ink-primary)',
-                            }}
-                          />
-
-                          <textarea
-                            rows={manualKind === 'StoryMode' ? 2 : 5}
-                            dir="auto"
-                            value={manualBody}
-                            onChange={(e) => setManualBody(e.target.value)}
-                            placeholder={
-                              manualKind === 'GlossaryTerm'
-                                ? 'Write your definition in Arabic or English...'
-                                : manualKind === 'StoryMode'
-                                  ? 'Summarize this paragraph in one clear sentence...'
-                                  : 'Write your own explanation, takeaways, or exam cues...'
-                            }
-                            className="w-full rounded-xl border p-3 text-xs leading-relaxed focus:outline-none resize-y"
-                            style={{
-                              backgroundColor: 'var(--bg-surface)',
-                              borderColor: 'var(--border-subtle)',
-                              color: 'var(--ink-primary)',
-                            }}
-                          />
-
-                          <div className="flex items-center justify-between gap-2 pt-1">
-                            <span className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
-                              Anchored to Page {chunk.pageNumber} · Chunk #{chunk.chunkIndex}
-                            </span>
-
-                            <button
-                              type="button"
-                              disabled={savingManual || !manualTitle.trim() || !manualBody.trim()}
-                              onClick={async () => {
-                                setSavingManual(true);
-                                try {
-                                  await onSaveNote({
-                                    chunk,
-                                    title: manualTitle.trim(),
-                                    contentMarkdown: manualBody.trim(),
-                                    sourcePageNumber: chunk.pageNumber,
-                                    language: /[\u0600-\u06FF]/.test(manualBody) ? 'ar' : 'en',
-                                    sourceType: manualKind,
-                                  });
-                                  setManualComposeChunkId(null);
-                                  setManualBody('');
-                                } finally {
-                                  setSavingManual(false);
-                                }
-                              }}
-                              className="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-medium text-white cursor-pointer disabled:opacity-45"
-                              style={{ backgroundColor: 'var(--sage)' }}
-                            >
-                              <Bookmark className="h-3.5 w-3.5" />
-                              {savingManual
-                                ? 'Saving...'
-                                : manualKind === 'GlossaryTerm'
-                                  ? 'Save to Glossary & Notes'
-                                  : 'Save Note'}
-                            </button>
-                          </div>
+                          <div className="h-px flex-1" style={{ backgroundColor: 'var(--border-subtle)' }} />
                         </div>
                       )}
 
-                      {/* OPTIONAL AI EXPLANATION CARD (Rendered ONLY when user opted into AI Explanations) */}
-                      {isExplainOpen && (
-                        <div
-                          onClick={(e) => e.stopPropagation()}
-                          className="mt-5 rounded-2xl border p-4 sm:p-5 space-y-3.5"
-                          style={{
-                            backgroundColor: 'var(--bg-elevated)',
-                            borderColor: 'var(--accent-border)',
-                          }}
-                        >
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span
-                                className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider mr-1"
-                                style={{ color: 'var(--accent)' }}
-                              >
-                                <Sparkles className="h-3 w-3" />
-                                Optional AI
-                              </span>
-                              {(
-                                [
-                                  ['explain_concept', 'Explain this paragraph'],
-                                  ['explain_term', 'Term'],
-                                  ['example', 'Example'],
-                                  ['story_mode', 'Story 1-Line'],
-                                ] as const
-                              ).map(([modeKey, label]) => (
-                                <button
-                                  key={modeKey}
-                                  type="button"
-                                  onClick={() =>
-                                    void runExplain(chunk, explainLanguage, modeKey, explainTerm)
-                                  }
-                                  className="px-2.5 py-1 rounded-lg text-[11px] font-medium transition cursor-pointer"
-                                  style={
-                                    scope === 'paragraph' && explainMode === modeKey
-                                      ? { backgroundColor: 'var(--accent)', color: '#ffffff' }
-                                      : {
-                                          backgroundColor: 'var(--bg-surface)',
-                                          color: 'var(--ink-secondary)',
-                                        }
-                                  }
-                                >
-                                  {label}
-                                </button>
-                              ))}
-                            </div>
-
-                            <div className="flex items-center gap-1.5">
+                      <PassageBlock
+                        chunk={chunk}
+                        isSelected={selectedChunkId === chunk.id}
+                        isCitationHighlighted={highlightedChunkId === chunk.id}
+                        chunkHighlights={highlightsByChunk.get(chunk.id) ?? []}
+                        noteCount={noteCountByChunk.get(chunk.id) ?? 0}
+                        isRecalled={recalledChunkIds.has(chunk.id)}
+                        canUseAiExplain={canUseAiExplain}
+                        canUseClassmateProbe={canUseClassmateProbe}
+                        onSelect={() => onSelectChunk(chunk)}
+                        onMouseUp={() => handlePassageMouseUp(chunk)}
+                        onQuickHighlight={(color) => void handleQuickHighlight(chunk, color)}
+                        onOpenManualNote={() => openManualComposer(chunk, 'Manual')}
+                        onOpenPdfPage={() => onOpenPdfAtPage(chunk.pageNumber)}
+                        onOpenAi={(initialTab) => {
+                          setManualComposeChunkId(null);
+                          onSelectChunk(chunk);
+                          setActiveAiPanel({ chunkId: chunk.id, tab: initialTab });
+                        }}
+                        onClickPaintedHighlight={(noteId) => {
+                          setFocusedSplitNoteId(noteId);
+                          setNotesFilter('highlights');
+                          onChangeSplitMode('notes');
+                        }}
+                        setRef={(el) => {
+                          chunkRefs.current[chunk.id] = el;
+                        }}
+                      >
+                        {/* Inline Non-AI Composer */}
+                        {isManualOpen && (
+                          <div
+                            onClick={(e) => e.stopPropagation()}
+                            className="mt-4 rounded-2xl border p-4 space-y-3"
+                            style={{
+                              backgroundColor: 'var(--bg-elevated)',
+                              borderColor: 'var(--border-strong)',
+                            }}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-1.5">
+                                {(
+                                  [
+                                    ['Manual', 'Margin Note'],
+                                    ['StoryMode', '1-Line Summary'],
+                                    ['GlossaryTerm', 'Flashcard / Term'],
+                                  ] as const
+                                ).map(([k, label]) => (
+                                  <button
+                                    key={k}
+                                    type="button"
+                                    onClick={() => setManualKind(k)}
+                                    className="px-2.5 py-1 rounded-full text-[11px] font-medium cursor-pointer"
+                                    style={
+                                      manualKind === k
+                                        ? { backgroundColor: 'var(--accent)', color: '#ffffff' }
+                                        : { backgroundColor: 'var(--bg-surface)', color: 'var(--ink-secondary)' }
+                                    }
+                                  >
+                                    {label}
+                                  </button>
+                                ))}
+                              </div>
                               <button
                                 type="button"
-                                onClick={() =>
-                                  void runExplain(
-                                    chunk,
-                                    explainLanguage === 'ar' ? 'en' : 'ar',
-                                    explainMode,
-                                    explainTerm, scope, question
-                                  )
-                                }
-                                className="px-2 py-1 rounded-lg border text-[11px] font-medium cursor-pointer"
+                                onClick={() => setManualComposeChunkId(null)}
+                                className="p-1 cursor-pointer"
+                                style={{ color: 'var(--ink-muted)' }}
+                              >
+                                <X className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+
+                            <input
+                              type="text"
+                              dir="auto"
+                              value={manualTitle}
+                              onChange={(e) => setManualTitle(e.target.value)}
+                              placeholder={
+                                manualKind === 'GlossaryTerm'
+                                  ? 'Term or flashcard front (question)...'
+                                  : 'Note title...'
+                              }
+                              className="w-full rounded-xl border px-3 py-2 text-xs font-medium focus:outline-none"
+                              style={{
+                                backgroundColor: 'var(--bg-canvas)',
+                                borderColor: 'var(--border-subtle)',
+                                color: 'var(--ink-primary)',
+                              }}
+                            />
+
+                            <textarea
+                              rows={manualKind === 'StoryMode' ? 2 : 4}
+                              dir="auto"
+                              value={manualBody}
+                              onChange={(e) => setManualBody(e.target.value)}
+                              placeholder={
+                                manualKind === 'GlossaryTerm'
+                                  ? 'Definition or answer in your own words...'
+                                  : 'Write your own takeaway (Markdown supported)...'
+                              }
+                              className="w-full rounded-xl border px-3 py-2 text-xs focus:outline-none"
+                              style={{
+                                backgroundColor: 'var(--bg-canvas)',
+                                borderColor: 'var(--border-subtle)',
+                                color: 'var(--ink-primary)',
+                              }}
+                            />
+
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <input
+                                type="text"
+                                value={manualTags}
+                                onChange={(e) => setManualTags(e.target.value)}
+                                placeholder="Tags (comma-separated, e.g. exam, core)"
+                                className="flex-1 min-w-[180px] rounded-xl border px-3 py-1.5 text-[11px] focus:outline-none"
                                 style={{
-                                  backgroundColor: 'var(--bg-surface)',
+                                  backgroundColor: 'var(--bg-canvas)',
                                   borderColor: 'var(--border-subtle)',
                                   color: 'var(--ink-primary)',
                                 }}
-                              >
-                                {explainLanguage === 'ar' ? 'Switch to EN' : 'التبديل للعربية'}
-                              </button>
+                              />
                               <button
                                 type="button"
-                                onClick={() => setActiveExplainChunkId(null)}
-                                className="p-1 rounded-lg cursor-pointer"
-                                style={{ color: 'var(--ink-muted)' }}
+                                disabled={savingManual || !manualTitle.trim() || !manualBody.trim()}
+                                onClick={() => void handleSaveManualInline(chunk)}
+                                className="btn-iris inline-flex items-center gap-1.5 px-4 py-1.5 text-[11px] cursor-pointer disabled:opacity-50"
                               >
-                                <X className="h-4 w-4" />
+                                <Save className="h-3 w-3" />
+                                <span>{savingManual ? 'Saving...' : 'Save'}</span>
                               </button>
                             </div>
                           </div>
+                        )}
 
-                          <div className="flex flex-wrap gap-2">
-                            <input aria-label="Optional lecture question" maxLength={1000} value={question}
-                              placeholder="Ask a question about this lecture (optional)"
-                              className="flex-1 rounded-lg border p-2 text-xs"
-                              onChange={(event) => setQuestion(event.target.value)} />
-                            <button type="button" className="rounded-lg border px-3 text-xs"
-                              onClick={() => void runExplain(chunk, explainLanguage, 'explain_concept', undefined, 'lecture', question)}>
-                              Explain using the lecture
-                            </button>
-                          </div>
-                          {explanationResult?.references?.map(ref => (
-                            <button type="button" key={ref.chunkId} className="mr-2 underline text-xs"
-                              onClick={() => onJumpToChunk(ref.chunkId)}>
-                              Source: page {ref.pageNumber}
-                            </button>
-                          ))}
-                          {explaining ? (
-                            <div
-                              className="py-8 flex items-center justify-center gap-2 text-xs"
-                              style={{ color: 'var(--ink-secondary)' }}
-                            >
-                              <Loader2 className="h-4 w-4 animate-spin" style={{ color: 'var(--accent)' }} />
-                              Generating optional AI explanation for Page {chunk.pageNumber}...
-                            </div>
-                          ) : (
-                            explanationResult && (
-                              <div className="space-y-3">
-                                {explanationResult.keyTerms.length > 0 && (
-                                  <div className="flex flex-wrap items-center gap-1.5">
-                                    {explanationResult.keyTerms.map((term) => (
-                                      <span
-                                        key={term}
-                                        className="font-mono-tech text-[11px] px-2 py-0.5 rounded-md border"
-                                        style={{
-                                          backgroundColor: 'var(--accent-soft)',
-                                          borderColor: 'var(--accent-border)',
-                                          color: 'var(--accent)',
-                                        }}
-                                      >
-                                        {term}
-                                      </span>
-                                    ))}
-                                  </div>
-                                )}
-
-                                <input
-                                  type="text"
-                                  dir={explanationResult.targetLanguage === 'ar' ? 'rtl' : 'ltr'}
-                                  value={draftTitle}
-                                  onChange={(e) => {
-                                    setDraftTitle(e.target.value);
-                                    setJustSavedAi(false);
-                                  }}
-                                  className="w-full rounded-xl border px-3 py-2 text-xs font-semibold focus:outline-none"
-                                  style={{
-                                    backgroundColor: 'var(--bg-surface)',
-                                    borderColor: 'var(--border-subtle)',
-                                    color: 'var(--ink-primary)',
-                                  }}
-                                />
-
-                                <textarea
-                                  rows={7}
-                                  dir={explanationResult.targetLanguage === 'ar' ? 'rtl' : 'ltr'}
-                                  value={draftContent}
-                                  onChange={(e) => {
-                                    setDraftContent(e.target.value);
-                                    setJustSavedAi(false);
-                                  }}
-                                  className="w-full rounded-xl border p-3 text-xs leading-relaxed focus:outline-none resize-y"
-                                  style={{
-                                    backgroundColor: 'var(--bg-surface)',
-                                    borderColor: 'var(--border-subtle)',
-                                    color: 'var(--ink-primary)',
-                                  }}
-                                />
-
-                                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                                  <span className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
-                                    Edit into your own words before keeping
-                                  </span>
-
-                                  <button
-                                    type="button"
-                                    disabled={savingDraft}
-                                    onClick={async () => {
-                                      setSavingDraft(true);
-                                      try {
-                                        await onSaveNote({
-                                          chunk,
-                                          title: draftTitle.trim() || explanationResult.suggestedNoteTitle,
-                                          contentMarkdown: draftContent,
-                                          sourcePageNumber: explanationResult.sourcePageNumber,
-                                          language: explanationResult.targetLanguage,
-                                          sourceType: 'AiExplanationEdited',
-                                        });
-                                        setJustSavedAi(true);
-                                      } finally {
-                                        setSavingDraft(false);
-                                      }
-                                    }}
-                                    className="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-medium text-white transition cursor-pointer disabled:opacity-50"
-                                    style={{
-                                      backgroundColor: justSavedAi ? 'var(--sage)' : 'var(--accent)',
-                                    }}
-                                  >
-                                    {justSavedAi ? (
-                                      <>
-                                        <Check className="h-3.5 w-3.5" />
-                                        Saved to Notes
-                                      </>
-                                    ) : (
-                                      <>
-                                        <BookmarkCheck className="h-3.5 w-3.5" />
-                                        {savingDraft ? 'Saving...' : 'Keep in Notes'}
-                                      </>
-                                    )}
-                                  </button>
-                                </div>
-                              </div>
-                            )
-                          )}
-                        </div>
-                      )}
-                    </section>
-                  </div>
-                );
-              })}
+                        {/* Stepped AI & Classmate Panel */}
+                        {isAiOpen && canUseAiExplain && (
+                          <SteppedAiPanel
+                            chunk={chunk}
+                            initialTab={activeAiPanel.tab}
+                            initialTerm={activeAiPanel.term}
+                            defaultLanguage={defaultLanguage}
+                            canUseSteppedHints={canUseAiHints}
+                            canUseClassmateProbe={canUseClassmateProbe}
+                            onClose={() => setActiveAiPanel(null)}
+                            onHelpLevelUsed={onHelpLevelUsed}
+                            onSaveTurningPoint={onSaveTurningPoint}
+                            onSaveNote={(payload) => onSaveNote(payload)}
+                            onJumpToReference={(cid) => onJumpToChunk(cid)}
+                            onGlossaryTermsDiscovered={handleGlossaryTermsDiscovered}
+                            onNotify={onNotify}
+                          />
+                        )}
+                      </PassageBlock>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
-          </article>
-        </div>
+          </div>
+        )}
       </div>
 
-      {/* Resizable Divider + Right Split Pane (Notes OR Original PDF) */}
+      {/* Resizable Drag Divider + Right Split Pane (Notes OR Original PDF) */}
       {splitMode !== 'none' && (
         <>
           <div
@@ -1360,410 +1039,313 @@ export function ReaderView({
               document.body.style.cursor = 'col-resize';
             }}
             title="Drag to resize split pane"
-            className="w-2 shrink-0 flex items-center justify-center cursor-col-resize border-x transition hover:opacity-100 opacity-70"
+            className="w-1.5 shrink-0 flex items-center justify-center cursor-col-resize border-x hover:opacity-100 opacity-70 transition"
             style={{
               backgroundColor: 'var(--bg-sidebar)',
               borderColor: 'var(--border-subtle)',
-              color: 'var(--ink-muted)',
             }}
           >
-            <GripVertical className="h-4 w-4" />
+            <GripVertical className="h-3.5 w-3.5" style={{ color: 'var(--ink-muted)' }} />
           </div>
 
-          {/* SPLIT MODE A: LIVE NOTES PANEL ALONGSIDE STUDY READER */}
-          {splitMode === 'notes' && (
-            <section
-              className="shrink-0 flex flex-col overflow-hidden"
-              style={{
-                width: `${splitPercent}%`,
-                backgroundColor: 'var(--bg-surface)',
-              }}
-            >
-              <div
-                className="px-4 py-2.5 border-b flex items-center justify-between gap-2"
-                style={{ borderColor: 'var(--border-subtle)' }}
-              >
-                <div className="flex items-center gap-2 text-xs font-semibold">
-                  <NotebookPen className="h-3.5 w-3.5" style={{ color: 'var(--accent)' }} />
-                  <span>Lecture Notes ({docNotes.length})</span>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowQuickNote((v) => !v);
-                      setQuickTitle(
-                        activeChunk
-                          ? `${activeChunk.heading || `Page ${activeChunk.pageNumber}`} — Note`
-                          : 'Study Note'
-                      );
-                    }}
-                    className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium text-white cursor-pointer"
-                    style={{ backgroundColor: 'var(--accent)' }}
-                  >
-                    <Plus className="h-3 w-3" />
-                    New Note
-                  </button>
+          <aside
+            style={{
+              width: `${splitPercent}%`,
+              backgroundColor: 'var(--bg-sidebar)',
+            }}
+            className="shrink-0 flex flex-col min-h-0 overflow-hidden"
+          >
+            {splitMode === 'pdf' ? (
+              <div className="flex-1 flex flex-col min-h-0">
+                <div
+                  className="px-4 py-2.5 border-b flex items-center justify-between text-xs"
+                  style={{ borderColor: 'var(--border-subtle)' }}
+                >
+                  <span className="font-mono-tech text-[11px]" style={{ color: 'var(--ink-secondary)' }}>
+                    Original PDF · Page {pdfViewPage}
+                  </span>
                   <button
                     type="button"
                     onClick={() => onChangeSplitMode('none')}
-                    className="p-1 rounded-lg cursor-pointer"
+                    className="p-1 rounded-md cursor-pointer"
                     style={{ color: 'var(--ink-muted)' }}
                   >
-                    <X className="h-4 w-4" />
+                    <X className="h-3.5 w-3.5" />
                   </button>
                 </div>
-              </div>
 
-              {/* Filter strip for All / Highlights / Glossary */}
-              <div
-                className="px-4 py-2 border-b flex items-center gap-1.5"
-                style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-elevated)' }}
-              >
-                {(
-                  [
-                    ['all', 'All'],
-                    ['highlights', 'Highlights'],
-                    ['glossary', 'Glossary'],
-                  ] as const
-                ).map(([k, label]) => (
-                  <button
-                    key={k}
-                    type="button"
-                    onClick={() => setNotesFilter(k)}
-                    className="px-2.5 py-1 rounded-lg text-[11px] font-medium transition cursor-pointer"
-                    style={
-                      notesFilter === k
-                        ? { backgroundColor: 'var(--bg-surface)', color: 'var(--ink-primary)' }
-                        : { color: 'var(--ink-muted)' }
-                    }
-                  >
-                    {label}
-                  </button>
-                ))}
+                {pdfLoading ? (
+                  <div className="flex-1 flex items-center justify-center gap-2 text-xs" style={{ color: 'var(--ink-muted)' }}>
+                    <Loader2 className="h-4 w-4 animate-spin" style={{ color: 'var(--accent)' }} />
+                    Loading private PDF...
+                  </div>
+                ) : pdfError ? (
+                  <div className="p-6 text-xs" style={{ color: 'var(--danger)' }}>
+                    {pdfError}
+                  </div>
+                ) : pdfIframeSrc ? (
+                  <iframe
+                    key={`${doc.id}-${pdfViewPage}-${pdfRenderNonce}`}
+                    src={pdfIframeSrc}
+                    title={`Original PDF Page ${pdfViewPage}`}
+                    className="flex-1 w-full border-0 bg-white"
+                  />
+                ) : null}
               </div>
+            ) : (
+              /* Split Notes Pane */
+              <div className="flex-1 flex flex-col min-h-0">
+                <div
+                  className="px-4 py-2.5 border-b flex items-center justify-between gap-2"
+                  style={{ borderColor: 'var(--border-subtle)' }}
+                >
+                  <div className="flex items-center gap-1">
+                    {(['all', 'highlights', 'glossary'] as const).map((f) => (
+                      <button
+                        key={f}
+                        type="button"
+                        onClick={() => setNotesFilter(f)}
+                        className="px-2.5 py-1 rounded-full text-[11px] capitalize cursor-pointer"
+                        style={
+                          notesFilter === f
+                            ? { backgroundColor: 'var(--accent-soft)', color: 'var(--accent)', fontWeight: 600 }
+                            : { color: 'var(--ink-muted)' }
+                        }
+                      >
+                        {f}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setShowQuickNote((v) => !v)}
+                      title="Quick note on current passage"
+                      className="p-1.5 rounded-lg cursor-pointer"
+                      style={{ color: 'var(--accent)' }}
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onChangeSplitMode('none')}
+                      className="p-1.5 rounded-lg cursor-pointer"
+                      style={{ color: 'var(--ink-muted)' }}
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
 
-              <div className="flex-1 overflow-y-auto p-4 space-y-3">
                 {showQuickNote && activeChunk && (
-                  <div
-                    className="rounded-2xl border p-3.5 space-y-2.5"
-                    style={{
-                      backgroundColor: 'var(--bg-elevated)',
-                      borderColor: 'var(--accent-border)',
-                    }}
-                  >
-                    <div className="text-[11px] font-mono-tech" style={{ color: 'var(--accent)' }}>
-                      Anchored to Page {activeChunk.pageNumber} · Chunk #{activeChunk.chunkIndex}
-                    </div>
+                  <div className="p-3 border-b space-y-2" style={{ borderColor: 'var(--border-subtle)' }}>
                     <input
                       type="text"
                       dir="auto"
                       value={quickTitle}
                       onChange={(e) => setQuickTitle(e.target.value)}
-                      placeholder="Note title..."
-                      className="w-full rounded-xl border px-3 py-1.5 text-xs font-medium focus:outline-none"
+                      placeholder={`Note title (p.${activeChunk.pageNumber})...`}
+                      className="w-full rounded-lg border px-2.5 py-1.5 text-xs focus:outline-none"
                       style={{
-                        backgroundColor: 'var(--bg-surface)',
+                        backgroundColor: 'var(--bg-canvas)',
                         borderColor: 'var(--border-subtle)',
                         color: 'var(--ink-primary)',
                       }}
                     />
                     <textarea
-                      rows={4}
+                      rows={3}
                       dir="auto"
                       value={quickBody}
                       onChange={(e) => setQuickBody(e.target.value)}
-                      placeholder="Write your takeaway in Arabic or English..."
-                      className="w-full rounded-xl border p-2.5 text-xs leading-relaxed focus:outline-none"
+                      placeholder="Write your note..."
+                      className="w-full rounded-lg border px-2.5 py-1.5 text-xs focus:outline-none"
                       style={{
-                        backgroundColor: 'var(--bg-surface)',
+                        backgroundColor: 'var(--bg-canvas)',
                         borderColor: 'var(--border-subtle)',
                         color: 'var(--ink-primary)',
                       }}
                     />
-                    <div className="flex justify-end gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => setShowQuickNote(false)}
-                        className="rounded-lg px-3 py-1.5 text-[11px] cursor-pointer"
-                        style={{ color: 'var(--ink-muted)' }}
-                      >
-                        Cancel
-                      </button>
-                      <button
-                        type="button"
-                        disabled={savingQuickNote || !quickTitle.trim() || !quickBody.trim()}
-                        onClick={async () => {
-                          setSavingQuickNote(true);
-                          try {
-                            await onSaveNote({
-                              chunk: activeChunk,
-                              title: quickTitle.trim(),
-                              contentMarkdown: quickBody.trim(),
-                              sourcePageNumber: activeChunk.pageNumber,
-                              language: /[\u0600-\u06FF]/.test(quickBody) ? 'ar' : 'en',
-                              sourceType: 'Manual',
-                            });
-                            setQuickBody('');
-                            setShowQuickNote(false);
-                          } finally {
-                            setSavingQuickNote(false);
-                          }
-                        }}
-                        className="rounded-lg px-3 py-1.5 text-[11px] font-medium text-white cursor-pointer disabled:opacity-50"
-                        style={{ backgroundColor: 'var(--sage)' }}
-                      >
-                        {savingQuickNote ? 'Saving...' : 'Save Note'}
-                      </button>
-                    </div>
+                    <button
+                      type="button"
+                      disabled={savingQuickNote || !quickTitle.trim() || !quickBody.trim()}
+                      onClick={async () => {
+                        setSavingQuickNote(true);
+                        try {
+                          await onSaveNote({
+                            chunk: activeChunk,
+                            title: quickTitle.trim(),
+                            contentMarkdown: quickBody.trim(),
+                            sourcePageNumber: activeChunk.pageNumber,
+                            language: /[\u0600-\u06FF]/.test(quickBody) ? 'ar' : 'en',
+                            sourceType: 'Manual',
+                          });
+                          setQuickTitle('');
+                          setQuickBody('');
+                          setShowQuickNote(false);
+                        } finally {
+                          setSavingQuickNote(false);
+                        }
+                      }}
+                      className="btn-iris px-3.5 py-1 text-[11px] cursor-pointer disabled:opacity-50"
+                    >
+                      {savingQuickNote ? 'Saving...' : 'Save Note'}
+                    </button>
                   </div>
                 )}
 
-                {filteredSplitNotes.length === 0 ? (
-                  <div
-                    className="rounded-2xl border border-dashed p-6 text-center text-xs mt-4"
-                    style={{ borderColor: 'var(--border-strong)', color: 'var(--ink-muted)' }}
-                  >
-                    No entries here yet. Highlight text, click <strong>Add Note</strong> on any
-                    passage, or click <strong>New Note</strong> above.
-                  </div>
-                ) : (
-                  filteredSplitNotes.map((note) => {
-                    const isEditing = editingNoteId === note.id;
-                    return (
-                      <div
-                        key={note.id}
-                        className="rounded-2xl border p-3.5 space-y-2"
-                        style={{
-                          backgroundColor: 'var(--bg-canvas)',
-                          borderColor:
-                            note.sourceType === 'Highlight'
-                              ? 'var(--warm-border)'
-                              : 'var(--border-subtle)',
-                        }}
-                      >
-                        {isEditing ? (
-                          <div className="space-y-2">
-                            <input
-                              type="text"
-                              dir={note.language === 'ar' ? 'rtl' : 'auto'}
-                              value={editNoteTitle}
-                              onChange={(e) => setEditNoteTitle(e.target.value)}
-                              className="w-full rounded-lg border px-2.5 py-1.5 text-xs font-semibold focus:outline-none"
-                              style={{
-                                backgroundColor: 'var(--bg-surface)',
-                                borderColor: 'var(--border-subtle)',
-                                color: 'var(--ink-primary)',
-                              }}
-                            />
-                            <textarea
-                              rows={6}
-                              dir={note.language === 'ar' ? 'rtl' : 'auto'}
-                              value={editNoteBody}
-                              onChange={(e) => setEditNoteBody(e.target.value)}
-                              className="w-full rounded-lg border p-2.5 text-xs leading-relaxed focus:outline-none"
-                              style={{
-                                backgroundColor: 'var(--bg-surface)',
-                                borderColor: 'var(--border-subtle)',
-                                color: 'var(--ink-primary)',
-                              }}
-                            />
-                            <div className="flex justify-end gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => setEditingNoteId(null)}
-                                className="px-2.5 py-1 text-[11px] cursor-pointer"
-                                style={{ color: 'var(--ink-muted)' }}
-                              >
-                                Cancel
-                              </button>
-                              <button
-                                type="button"
-                                onClick={async () => {
-                                  await onUpdateNote(
-                                    note.id,
-                                    editNoteTitle.trim(),
-                                    editNoteBody,
-                                    note.version
-                                  );
-                                  setEditingNoteId(null);
-                                }}
-                                className="inline-flex items-center gap-1 rounded-lg px-3 py-1 text-[11px] font-medium text-white cursor-pointer"
-                                style={{ backgroundColor: 'var(--accent)' }}
-                              >
-                                <Save className="h-3 w-3" />
-                                Save
-                              </button>
-                            </div>
-                          </div>
-                        ) : (
-                          <>
-                            <div className="flex items-start justify-between gap-2">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setEditingNoteId(note.id);
-                                  setEditNoteTitle(note.title);
-                                  setEditNoteBody(note.contentMarkdown);
-                                }}
-                                dir={note.language === 'ar' ? 'rtl' : 'auto'}
-                                className="text-left text-xs font-semibold flex-1 cursor-pointer hover:underline"
-                              >
-                                {note.title}
-                              </button>
-                              <span
-                                className="text-[10px] px-1.5 py-0.5 rounded shrink-0"
+                <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
+                  {filteredSplitNotes.length === 0 ? (
+                    <div className="text-center py-10 text-xs" style={{ color: 'var(--ink-muted)' }}>
+                      No items in this view yet. Highlight text or add a margin note while reading.
+                    </div>
+                  ) : (
+                    filteredSplitNotes.map((note) => {
+                      const isEditing = editingNoteId === note.id;
+                      const isFocused = focusedSplitNoteId === note.id;
+                      const swatch = HIGHLIGHT_SWATCHES.find((s) => s.key === note.highlightColor);
+
+                      return (
+                        <div
+                          key={note.id}
+                          className="rounded-2xl border p-3.5 space-y-2 transition"
+                          style={{
+                            backgroundColor: 'var(--bg-surface)',
+                            borderColor: isFocused ? 'var(--accent-border)' : 'var(--border-subtle)',
+                          }}
+                        >
+                          {isEditing ? (
+                            <div className="space-y-2">
+                              <input
+                                type="text"
+                                dir="auto"
+                                value={editNoteTitle}
+                                onChange={(e) => setEditNoteTitle(e.target.value)}
+                                className="w-full rounded-lg border px-2.5 py-1 text-xs font-medium"
                                 style={{
-                                  backgroundColor: 'var(--bg-elevated)',
-                                  color: 'var(--ink-muted)',
+                                  backgroundColor: 'var(--bg-canvas)',
+                                  borderColor: 'var(--border-subtle)',
+                                  color: 'var(--ink-primary)',
                                 }}
-                              >
-                                {note.sourceType === 'Highlight'
-                                  ? 'Highlight'
-                                  : note.sourceType === 'GlossaryTerm'
-                                    ? 'Glossary'
-                                    : note.sourceType === 'StoryMode'
-                                      ? 'Summary'
-                                      : 'Note'}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => void onDeleteNote(note.id)}
-                                className="p-1 rounded cursor-pointer opacity-60 hover:opacity-100"
-                                style={{ color: 'var(--ink-muted)' }}
-                                title="Delete note"
-                              >
-                                <Trash2 className="h-3 w-3" />
-                              </button>
-                            </div>
-
-                            <p
-                              dir={note.language === 'ar' ? 'rtl' : 'auto'}
-                              className="text-xs leading-relaxed whitespace-pre-wrap"
-                              style={{ color: 'var(--ink-secondary)' }}
-                            >
-                              {note.contentMarkdown}
-                            </p>
-
-                            <div
-                              className="pt-2 border-t flex items-center justify-between text-[11px]"
-                              style={{ borderColor: 'var(--border-subtle)' }}
-                            >
-                              {note.chunkId ? (
+                              />
+                              <textarea
+                                rows={3}
+                                dir="auto"
+                                value={editNoteBody}
+                                onChange={(e) => setEditNoteBody(e.target.value)}
+                                className="w-full rounded-lg border px-2.5 py-1 text-xs"
+                                style={{
+                                  backgroundColor: 'var(--bg-canvas)',
+                                  borderColor: 'var(--border-subtle)',
+                                  color: 'var(--ink-primary)',
+                                }}
+                              />
+                              <div className="flex items-center gap-2">
                                 <button
                                   type="button"
-                                  onClick={() => onJumpToChunk(note.chunkId!)}
-                                  className="inline-flex items-center gap-1 font-medium cursor-pointer"
-                                  style={{ color: 'var(--accent)' }}
+                                  onClick={async () => {
+                                    await onUpdateNote(
+                                      note.id,
+                                      editNoteTitle.trim() || note.title,
+                                      editNoteBody,
+                                      note.version
+                                    );
+                                    setEditingNoteId(null);
+                                  }}
+                                  className="btn-iris inline-flex items-center gap-1 px-3 py-1 text-[10px] cursor-pointer"
                                 >
-                                  <ExternalLink className="h-3 w-3" />
-                                  Page {note.sourcePageNumber ?? 1}
-                                  {note.chunkIndex ? ` · #${note.chunkIndex}` : ''}
+                                  <Check className="h-3 w-3" />
+                                  Save
                                 </button>
-                              ) : (
-                                <span style={{ color: 'var(--ink-muted)' }}>General</span>
-                              )}
-
-                              {note.sourcePageNumber && (
                                 <button
                                   type="button"
-                                  onClick={() => onOpenPdfAtPage(note.sourcePageNumber!)}
-                                  className="font-mono-tech text-[10px] underline cursor-pointer"
+                                  onClick={() => setEditingNoteId(null)}
+                                  className="text-[11px] cursor-pointer"
                                   style={{ color: 'var(--ink-muted)' }}
                                 >
-                                  PDF p.{note.sourcePageNumber}
+                                  Cancel
                                 </button>
-                              )}
+                              </div>
                             </div>
-                          </>
-                        )}
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-            </section>
-          )}
+                          ) : (
+                            <>
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  {swatch && (
+                                    <span
+                                      className="h-2 w-2 rounded-full shrink-0"
+                                      style={{ backgroundColor: swatch.dot }}
+                                    />
+                                  )}
+                                  <span className="text-xs font-semibold truncate" dir="auto">
+                                    {note.title}
+                                  </span>
+                                </div>
+                                <div className="flex items-center gap-1 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setEditingNoteId(note.id);
+                                      setEditNoteTitle(note.title);
+                                      setEditNoteBody(note.contentMarkdown);
+                                    }}
+                                    className="p-1 rounded cursor-pointer hover:opacity-80"
+                                    style={{ color: 'var(--ink-muted)' }}
+                                  >
+                                    <PenLine className="h-3 w-3" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => void onDeleteNote(note.id)}
+                                    className="p-1 rounded cursor-pointer hover:opacity-80"
+                                    style={{ color: 'var(--ink-muted)' }}
+                                  >
+                                    <Trash2 className="h-3 w-3" />
+                                  </button>
+                                </div>
+                              </div>
 
-          {/* SPLIT MODE B: ORIGINAL PDF AT EXACT PRESSED PAGE */}
-          {splitMode === 'pdf' && (
-            <section
-              className="shrink-0 flex flex-col"
-              style={{
-                width: `${splitPercent}%`,
-                backgroundColor: 'var(--bg-surface)',
-              }}
-            >
-              <div
-                className="px-4 py-2.5 border-b flex items-center justify-between gap-2 text-xs"
-                style={{ borderColor: 'var(--border-subtle)' }}
-              >
-                <div className="flex items-center gap-2">
-                  <span className="font-semibold">Original PDF</span>
-                  <span
-                    className="font-mono-tech text-[11px] px-2 py-0.5 rounded-md"
-                    style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
-                  >
-                    Page {pdfViewPage} / {doc.pageCount}
-                  </span>
+                              <p
+                                dir={note.language === 'ar' ? 'rtl' : 'ltr'}
+                                className="text-xs whitespace-pre-wrap leading-relaxed"
+                                style={{ color: 'var(--ink-secondary)' }}
+                              >
+                                {note.contentMarkdown}
+                              </p>
+
+                              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[10px]" style={{ color: 'var(--ink-muted)' }}>
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span>{note.sourceType}</span>
+                                  {note.tags?.map((t) => (
+                                    <span
+                                      key={t}
+                                      className="px-1.5 py-0.5 rounded-full"
+                                      style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--ink-secondary)' }}
+                                    >
+                                      #{t}
+                                    </span>
+                                  ))}
+                                </div>
+                                {note.chunkId && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onJumpToChunk(note.chunkId!)}
+                                    className="font-mono-tech underline cursor-pointer"
+                                    style={{ color: 'var(--accent)' }}
+                                  >
+                                    p.{note.sourcePageNumber ?? 1}
+                                  </button>
+                                )}
+                              </div>
+                            </>
+                          )}
+                        </div>
+                      );
+                    })
+                  )}
                 </div>
-
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    disabled={pdfViewPage <= 1}
-                    onClick={() => onOpenPdfAtPage(Math.max(1, pdfViewPage - 1))}
-                    className="px-2 py-0.5 rounded border text-[11px] cursor-pointer disabled:opacity-40"
-                    style={{ borderColor: 'var(--border-subtle)' }}
-                  >
-                    Prev
-                  </button>
-                  <button
-                    type="button"
-                    disabled={pdfViewPage >= doc.pageCount}
-                    onClick={() => onOpenPdfAtPage(Math.min(doc.pageCount, pdfViewPage + 1))}
-                    className="px-2 py-0.5 rounded border text-[11px] cursor-pointer disabled:opacity-40"
-                    style={{ borderColor: 'var(--border-subtle)' }}
-                  >
-                    Next
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onChangeSplitMode('none')}
-                    className="p-1 rounded-lg cursor-pointer ml-1"
-                    style={{ color: 'var(--ink-muted)' }}
-                  >
-                    <X className="h-4 w-4" />
-                  </button>
-                </div>
               </div>
-
-              <div className="flex-1 relative" style={{ backgroundColor: 'var(--bg-elevated)' }}>
-                {pdfLoading && (
-                  <div
-                    className="absolute inset-0 flex items-center justify-center text-xs gap-2"
-                    style={{ color: 'var(--ink-muted)' }}
-                  >
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    Opening Page {pdfViewPage}...
-                  </div>
-                )}
-                {pdfError && (
-                  <div className="p-6 text-xs" style={{ color: 'var(--warm)' }}>
-                    {pdfError}
-                  </div>
-                )}
-                {pdfIframeSrc && !pdfError && (
-                  <iframe
-                    key={`${doc.id}-p${pdfViewPage}-${pdfRenderNonce}`}
-                    src={pdfIframeSrc}
-                    title={`${doc.title} — Page ${pdfViewPage}`}
-                    className="w-full h-full border-0"
-                  />
-                )}
-              </div>
-            </section>
-          )}
+            )}
+          </aside>
         </>
       )}
     </div>

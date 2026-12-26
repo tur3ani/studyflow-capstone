@@ -15,7 +15,7 @@ import { AuthPage } from './components/AuthPage';
 import { CommandPalette } from './components/CommandPalette';
 import { DashboardHome } from './components/DashboardHome';
 import { NotesView } from './components/NotesView';
-import { ReaderView, type ReaderSplitMode } from './components/ReaderView';
+import { ReaderView, type ReaderSplitMode, type SaveNotePayload } from './components/ReaderView';
 import { SettingsView } from './components/SettingsView';
 import { Sidebar } from './components/Sidebar';
 import { TechniquesView } from './components/TechniquesView';
@@ -23,14 +23,15 @@ import { useAuth } from './context/AuthContext';
 import { useTheme } from './context/ThemeContext';
 import type {
   DashboardResponse,
-  DocumentChunkDto,
   DocumentDetailDto,
   DocumentSummaryDto,
   HealthResponse,
+  HelpLevel,
   InsightPointDto,
   ProjectSummaryDto,
   StudyNoteDto,
   StudySessionDto,
+  TurningPointDto,
   UpdateProfileRequest,
 } from './types/models';
 
@@ -280,14 +281,7 @@ export default function App() {
     notify('Lecture removed');
   };
 
-  const handleSaveNote = async (payload: {
-    chunk: DocumentChunkDto;
-    title: string;
-    contentMarkdown: string;
-    sourcePageNumber: number;
-    language: string;
-    sourceType?: string;
-  }) => {
+  const handleSaveNote = async (payload: SaveNotePayload) => {
     if (!selectedProjectId) return;
     const created = await api.createNote({
       projectId: selectedProjectId,
@@ -298,6 +292,12 @@ export default function App() {
       sourcePageNumber: payload.sourcePageNumber,
       language: payload.language,
       sourceType: payload.sourceType ?? 'Manual',
+      tags: payload.tags,
+      highlightColor: payload.highlightColor,
+      highlightQuote: payload.highlightQuote,
+      highlightStart: payload.highlightStart,
+      highlightEnd: payload.highlightEnd,
+      inReviewQueue: payload.inReviewQueue,
     });
     setNotes((prev) => [created, ...prev]);
     await Promise.all([refreshProjects(), refreshDashboard()]);
@@ -314,9 +314,17 @@ export default function App() {
     noteId: string,
     title: string,
     contentMarkdown: string,
-    expectedVersion: number
+    expectedVersion: number,
+    extra?: { tags?: string[]; inReviewQueue?: boolean; memoryHook?: string | null }
   ) => {
-    const updated = await api.updateNote(noteId, { title, contentMarkdown, expectedVersion });
+    const updated = await api.updateNote(noteId, {
+      title,
+      contentMarkdown,
+      expectedVersion,
+      tags: extra?.tags,
+      inReviewQueue: extra?.inReviewQueue,
+      memoryHook: extra?.memoryHook,
+    });
     setNotes((prev) => prev.map((n) => (n.id === noteId ? updated : n)));
     await refreshDashboard();
     notify('Note saved');
@@ -390,6 +398,73 @@ export default function App() {
     await refreshDashboard();
     notify('Independent recall saved (+3 heatmap pts)');
     return updated;
+  };
+
+  const ensureTrackingSessionForDoc = async (docId: string): Promise<StudySessionDto | null> => {
+    if (!selectedProjectId) return null;
+    const activeGuided = sessions.find(
+      (s) => s.documentId === docId && s.mode === 'guided' && s.status !== 'Completed'
+    );
+    if (activeGuided) return activeGuided;
+
+    const existingAssist = sessions.find(
+      (s) => s.documentId === docId && s.mode === 'reader_assist' && s.status !== 'Completed'
+    );
+    if (existingAssist) return existingAssist;
+
+    const created = await api.createSession({
+      projectId: selectedProjectId,
+      documentId: docId,
+      mode: 'reader_assist',
+      goal: 'Reader stepped AI assistance',
+      lastChunkId: selectedChunkId ?? undefined,
+    });
+    setSessions((prev) => [created, ...prev]);
+    return created;
+  };
+
+  const handleHelpLevelUsed = (level: HelpLevel) => {
+    if (!selectedDocument) return;
+    void (async () => {
+      try {
+        const target = await ensureTrackingSessionForDoc(selectedDocument.id);
+        if (!target) return;
+        const updated = await api.patchSession(target.id, {
+          helpLevelUsed: level,
+          lastChunkId: selectedChunkId ?? undefined,
+        });
+        setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+        await refreshDashboard();
+      } catch {
+        // Non-blocking background metric update
+      }
+    })();
+  };
+
+  const handleSaveTurningPoint = async (payload: {
+    chunkId: string;
+    pageNumber: number;
+    beforeText: string;
+    afterText: string;
+  }) => {
+    if (!selectedDocument) return;
+    const target = await ensureTrackingSessionForDoc(selectedDocument.id);
+    if (!target) return;
+    const nextEntry: TurningPointDto = {
+      id: `tp_${Date.now()}`,
+      chunkId: payload.chunkId,
+      pageNumber: payload.pageNumber,
+      beforeText: payload.beforeText,
+      afterText: payload.afterText,
+      createdAt: new Date().toISOString(),
+    };
+    const updated = await api.patchSession(target.id, {
+      turningPoints: [...(target.turningPoints ?? []), nextEntry],
+      lastChunkId: payload.chunkId,
+    });
+    setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+    await refreshDashboard();
+    notify('Turning point saved to How I Learn');
   };
 
   const openPdfAtPage = (page: number) => {
@@ -709,6 +784,7 @@ export default function App() {
                 document={selectedDocument}
                 notes={notes}
                 sessions={sessions}
+                defaultLanguage={user.preferredLanguage === 'en' ? 'en' : 'ar'}
                 selectedChunkId={selectedChunkId}
                 highlightedChunkId={highlightedChunkId}
                 splitMode={splitMode}
@@ -733,6 +809,8 @@ export default function App() {
                   setHighlightedChunkId(chunkId);
                   if (openPdfPage) openPdfAtPage(openPdfPage);
                 }}
+                onHelpLevelUsed={handleHelpLevelUsed}
+                onSaveTurningPoint={handleSaveTurningPoint}
                 onNotify={(msg) => notify(msg)}
               />
             )}
