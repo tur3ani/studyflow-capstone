@@ -40,6 +40,7 @@ interface TechniquesViewProps {
     pageNumber: number;
     beforeText: string;
     afterText: string;
+    sessionId?: string;
   }) => Promise<void>;
   onSaveManualFlashcard: (payload: {
     chunk: DocumentChunkDto;
@@ -48,7 +49,7 @@ interface TechniquesViewProps {
   }) => Promise<void>;
   onJumpToChunkInReader: (chunkId: string, pageNumber?: number) => void;
   onQuizAttemptSaved: () => void;
-  onReviewCompleted: () => void;
+  onReviewCompleted: (updatedNote?: StudyNoteDto) => void;
 }
 
 export function TechniquesView({
@@ -283,7 +284,7 @@ export function TechniquesView({
         confidence: selectedConfidence,
         wasCorrect,
       });
-      onReviewCompleted();
+      onReviewCompleted(updated);
 
       if (!wasCorrect) {
         setMissedCardForHook(updated);
@@ -300,24 +301,42 @@ export function TechniquesView({
     }
   };
 
+  const advanceAfterMissedCard = (cardId: string) => {
+    setDueCards((prev) => prev.filter((c) => c.id !== cardId));
+    setMissedCardForHook(null);
+    setHookDraft('');
+    setCardIndex(0);
+    setSelectedConfidence(null);
+    setShowHookHint(false);
+  };
+
+  const handleSkipMemoryHook = () => {
+    if (!missedCardForHook) return;
+    advanceAfterMissedCard(missedCardForHook.id);
+  };
+
   const handleSaveMemoryHookAndContinue = async () => {
     if (!missedCardForHook) return;
+    const trimmedHook = hookDraft.trim();
+    const existingHook = (missedCardForHook.memoryHook ?? '').trim();
+
+    if (trimmedHook === existingHook) {
+      advanceAfterMissedCard(missedCardForHook.id);
+      return;
+    }
+
     setSubmittingReview(true);
     try {
-      if (hookDraft.trim() !== (missedCardForHook.memoryHook ?? '')) {
-        await api.reviewNote(missedCardForHook.id, {
-          confidence: (selectedConfidence ?? 'shaky'),
-          wasCorrect: false,
-          memoryHook: hookDraft.trim(),
-        });
-        onReviewCompleted();
-      }
-      setDueCards((prev) => prev.filter((c) => c.id !== missedCardForHook.id));
-      setMissedCardForHook(null);
-      setHookDraft('');
-      setCardIndex(0);
-      setSelectedConfidence(null);
-      setShowHookHint(false);
+      const updated = await api.updateNote(missedCardForHook.id, {
+        title: missedCardForHook.title,
+        contentMarkdown: missedCardForHook.contentMarkdown,
+        expectedVersion: missedCardForHook.version,
+        tags: missedCardForHook.tags,
+        inReviewQueue: missedCardForHook.inReviewQueue,
+        memoryHook: trimmedHook,
+      });
+      onReviewCompleted(updated);
+      advanceAfterMissedCard(missedCardForHook.id);
     } finally {
       setSubmittingReview(false);
     }
@@ -1029,10 +1048,7 @@ export function TechniquesView({
                   <button
                     type="button"
                     disabled={submittingReview}
-                    onClick={() => {
-                      setHookDraft('');
-                      void handleSaveMemoryHookAndContinue();
-                    }}
+                    onClick={handleSkipMemoryHook}
                     className="px-3 py-1.5 text-xs cursor-pointer"
                     style={{ color: 'var(--ink-muted)' }}
                   >

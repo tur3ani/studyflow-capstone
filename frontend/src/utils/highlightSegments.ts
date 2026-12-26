@@ -27,6 +27,36 @@ function normalizeColor(color?: string | null): HighlightColorKey {
   }
 }
 
+export function resolveHighlightOffsets(
+  content: string,
+  quote: string,
+  explicitStart?: number,
+  explicitEnd?: number
+): { start: number | null; end: number | null } {
+  const cleanQuote = quote.trim();
+  if (
+    typeof explicitStart === 'number' &&
+    typeof explicitEnd === 'number' &&
+    explicitStart >= 0 &&
+    explicitEnd > explicitStart &&
+    explicitEnd <= content.length &&
+    (!cleanQuote || content.slice(explicitStart, explicitEnd).includes(cleanQuote))
+  ) {
+    return { start: explicitStart, end: explicitEnd };
+  }
+
+  if (!cleanQuote) {
+    return { start: null, end: null };
+  }
+
+  const idx = content.indexOf(cleanQuote);
+  if (idx < 0) {
+    return { start: null, end: null };
+  }
+
+  return { start: idx, end: Math.min(content.length, idx + cleanQuote.length) };
+}
+
 export function buildHighlightSegments(
   content: string,
   highlights: InlineHighlightInput[]
@@ -49,13 +79,16 @@ export function buildHighlightSegments(
       end = -1;
     }
 
-    // If explicit offsets are absent, empty, or disagree with quote text, fall back to quote search
+    // Fall back to exact quote search whenever offsets are missing, empty, or do not contain the quote (handles shifted/stale offsets of any length)
     const quote = (h.quote ?? '').trim();
-    if (quote && (start < 0 || end <= start || (end - start < quote.length && !content.slice(start, end).includes(quote)))) {
+    if (quote && (start < 0 || end <= start || !content.slice(start, end).includes(quote))) {
       const idx = content.indexOf(quote);
       if (idx >= 0) {
         start = idx;
         end = Math.min(content.length, idx + quote.length);
+      } else if (start < 0 || end <= start) {
+        start = -1;
+        end = -1;
       }
     }
 

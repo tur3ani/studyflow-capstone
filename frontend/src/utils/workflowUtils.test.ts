@@ -1,11 +1,36 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { buildHighlightSegments } from './highlightSegments.ts';
+import { buildHighlightSegments, resolveHighlightOffsets } from './highlightSegments.ts';
+import { resolveProjectLoadTarget } from './deepLink.ts';
 import { parseSafeMarkdownBlocks } from './markdownPreview.ts';
 import { loadMigratedPreferences, PREFS_STORAGE_KEY_V2, PREFS_STORAGE_KEY_V3 } from './profileMigration.ts';
 
 describe('buildHighlightSegments (Review Focus #1)', () => {
+  it('falls back to quote matching when stale offsets have same length as quote (Finding #3)', () => {
+    const text = 'Elasticity lets cloud systems scale up and scale down automatically.';
+    const quote = 'Elasticity lets cloud';
+    // Stale shifted offsets: same length as quote, but pointing to wrong substring
+    const segments = buildHighlightSegments(text, [
+      { id: 'shifted', color: 'spark', start: 22, end: 22 + quote.length, quote },
+    ]);
+
+    assert.equal(segments.map((s) => s.text).join(''), text);
+    const hit = segments.find((s) => s.highlightId === 'shifted');
+    assert.ok(hit);
+    assert.equal(hit.text, quote);
+  });
+
+  it('resolveHighlightOffsets returns null offsets when quote is missing instead of [0, len] (Finding #3)', () => {
+    const missing = resolveHighlightOffsets('Some paragraph text.', 'absent quote');
+    assert.equal(missing.start, null);
+    assert.equal(missing.end, null);
+
+    const found = resolveHighlightOffsets('Some paragraph text.', 'paragraph');
+    assert.equal(found.start, 5);
+    assert.equal(found.end, 14);
+  });
+
   it('preserves full text and resolves overlapping + out-of-bounds offsets without duplicating text', () => {
     const text = 'Elasticity lets cloud systems scale up and scale down automatically.';
     const segments = buildHighlightSegments(text, [
@@ -128,5 +153,33 @@ describe('parseSafeMarkdownBlocks (Review Focus #3)', () => {
     assert.equal(blocks[4].kind, 'paragraph');
     const rawHtmlLine = blocks[4].spans.map((s) => s.text).join('');
     assert.ok(rawHtmlLine.includes('<script>alert("xss")</script>'));
+  });
+});
+
+describe('resolveProjectLoadTarget (Finding #1 — Cross-course deep-link preservation)', () => {
+  it('honors pending cross-course deep-link target instead of resetting to docs[0] page 1', () => {
+    const target = resolveProjectLoadTarget(
+      'proj-b',
+      [{ id: 'doc-1' }, { id: 'doc-2' }],
+      { projectId: 'proj-b', documentId: 'doc-2', chunkId: 'chunk-9', pageNumber: 4 }
+    );
+
+    assert.equal(target.documentId, 'doc-2');
+    assert.equal(target.chunkId, 'chunk-9');
+    assert.equal(target.pageNumber, 4);
+    assert.equal(target.consumedPending, true);
+  });
+
+  it('ignores pending target for a different project and defaults to docs[0] page 1', () => {
+    const target = resolveProjectLoadTarget(
+      'proj-b',
+      [{ id: 'doc-1' }, { id: 'doc-2' }],
+      { projectId: 'proj-a', documentId: 'doc-99', chunkId: 'chunk-1', pageNumber: 7 }
+    );
+
+    assert.equal(target.documentId, 'doc-1');
+    assert.equal(target.chunkId, null);
+    assert.equal(target.pageNumber, 1);
+    assert.equal(target.consumedPending, false);
   });
 });

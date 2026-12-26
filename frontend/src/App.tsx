@@ -25,6 +25,7 @@ import { TechniquesView, type TechniqueKind } from './components/TechniquesView'
 import { useAiPreferences } from './context/AiPreferencesContext';
 import { useAuth } from './context/AuthContext';
 import { useTheme } from './context/ThemeContext';
+import { resolveProjectLoadTarget, type PendingDeepLink } from './utils/deepLink';
 import type {
   CalendarEntryDto,
   ContinueStudyingDto,
@@ -83,6 +84,9 @@ export default function App() {
 
   const [toast, setToast] = useState<{ text: string; tone: 'info' | 'error' } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const pendingDeepLinkRef = useRef<PendingDeepLink | null>(null);
+  const trackingSessionPromisesRef = useRef<Map<string, Promise<StudySessionDto | null>>>(new Map());
+  const chunkPatchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const notify = useCallback((text: string, tone: 'info' | 'error' = 'info') => {
     setToast({ text, tone });
@@ -158,16 +162,28 @@ export default function App() {
     setNotes(projectNotes);
     setSessions(projectSessions);
 
-    if (docs.length > 0) {
-      const detail = await api.getDocument(docs[0].id);
+    const target = resolveProjectLoadTarget(projectId, docs, pendingDeepLinkRef.current);
+    if (target.consumedPending) {
+      pendingDeepLinkRef.current = null;
+    }
+
+    if (target.documentId) {
+      const detail = await api.getDocument(target.documentId);
       setSelectedDocument(detail);
-      setSelectedChunkId(detail.chunks[0]?.id ?? null);
+      const resolvedChunk =
+        target.chunkId && detail.chunks.some((c) => c.id === target.chunkId)
+          ? target.chunkId
+          : (detail.chunks[0]?.id ?? null);
+      setSelectedChunkId(resolvedChunk);
+      setHighlightedChunkId(target.consumedPending ? resolvedChunk : null);
+      setPdfViewPage(target.pageNumber);
     } else {
       setSelectedDocument(null);
       setSelectedChunkId(null);
+      setHighlightedChunkId(null);
+      setPdfViewPage(1);
     }
     setSplitMode('none');
-    setPdfViewPage(1);
   }, []);
 
   useEffect(() => {
@@ -381,20 +397,27 @@ export default function App() {
     targetTab: LectureTab = 'reader',
     targetTechnique: TechniqueKind = 'recall'
   ) => {
+    setInitialTechnique(targetTechnique);
+    setActiveView('course');
+    setLectureTab(targetTab);
+
     if (projectId !== selectedProjectId) {
+      pendingDeepLinkRef.current = { projectId, documentId, chunkId, pageNumber };
       setSelectedProjectId(projectId);
+      return;
     }
+
     if (documentId) {
-      const detail = await api.getDocument(documentId);
+      const detail =
+        selectedDocument?.id === documentId
+          ? selectedDocument
+          : await api.getDocument(documentId);
       setSelectedDocument(detail);
       const targetChunk = chunkId ?? detail.chunks[0]?.id ?? null;
       setSelectedChunkId(targetChunk);
       setHighlightedChunkId(targetChunk);
       setPdfViewPage(pageNumber ?? 1);
     }
-    setInitialTechnique(targetTechnique);
-    setActiveView('course');
-    setLectureTab(targetTab);
   };
 
   const handleJumpToInsight = async (insight: InsightPointDto) => {
@@ -481,15 +504,27 @@ export default function App() {
     );
     if (existingAssist) return existingAssist;
 
-    const created = await api.createSession({
-      projectId: selectedProjectId,
-      documentId: docId,
-      mode: 'reader_assist',
-      goal: 'Reader stepped AI assistance',
-      lastChunkId: selectedChunkId ?? undefined,
-    });
-    setSessions((prev) => [created, ...prev]);
-    return created;
+    const inFlight = trackingSessionPromisesRef.current.get(docId);
+    if (inFlight) return inFlight;
+
+    const promise = api
+      .createSession({
+        projectId: selectedProjectId,
+        documentId: docId,
+        mode: 'reader_assist',
+        goal: 'Reader stepped AI assistance',
+        lastChunkId: selectedChunkId ?? undefined,
+      })
+      .then((created) => {
+        setSessions((prev) => (prev.some((s) => s.id === created.id) ? prev : [created, ...prev]));
+        return created;
+      })
+      .finally(() => {
+        trackingSessionPromisesRef.current.delete(docId);
+      });
+
+    trackingSessionPromisesRef.current.set(docId, promise);
+    return promise;
   };
 
   const handleHelpLevelUsed = (level: HelpLevel) => {
@@ -502,7 +537,13 @@ export default function App() {
           helpLevelUsed: level,
           lastChunkId: selectedChunkId ?? undefined,
         });
-        setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+        setSessions((prev) =>
+          prev.map((s) =>
+            s.id === updated.id
+              ? { ...s, helpLevelUsed: updated.helpLevelUsed, lastChunkId: updated.lastChunkId }
+              : s
+          )
+        );
         await refreshDashboard();
       } catch {
         // Non-blocking background metric update
@@ -515,9 +556,13 @@ export default function App() {
     pageNumber: number;
     beforeText: string;
     afterText: string;
+    sessionId?: string;
   }) => {
     if (!selectedDocument) return;
-    const target = await ensureTrackingSessionForDoc(selectedDocument.id);
+    const explicitSession = payload.sessionId
+      ? sessions.find((s) => s.id === payload.sessionId) ?? null
+      : null;
+    const target = explicitSession ?? (await ensureTrackingSessionForDoc(selectedDocument.id));
     if (!target) return;
     const nextEntry: TurningPointDto = {
       id: `tp_${Date.now()}`,
@@ -531,7 +576,13 @@ export default function App() {
       turningPoints: [...(target.turningPoints ?? []), nextEntry],
       lastChunkId: payload.chunkId,
     });
-    setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+    setSessions((prev) =>
+      prev.map((s) =>
+        s.id === updated.id
+          ? { ...s, turningPoints: updated.turningPoints, lastChunkId: updated.lastChunkId }
+          : s
+      )
+    );
     await refreshDashboard();
     notify('Turning point saved to How I Learn');
   };
@@ -1005,10 +1056,18 @@ export default function App() {
                   setSelectedChunkId(chunk.id);
                   setHighlightedChunkId(null);
                   if (activeGuidedSession && activeGuidedSession.lastChunkId !== chunk.id) {
-                    void api
-                      .patchSession(activeGuidedSession.id, { lastChunkId: chunk.id })
-                      .then((u) => setSessions((prev) => prev.map((s) => (s.id === u.id ? u : s))))
-                      .catch(() => {});
+                    const sessionId = activeGuidedSession.id;
+                    if (chunkPatchTimerRef.current) clearTimeout(chunkPatchTimerRef.current);
+                    chunkPatchTimerRef.current = setTimeout(() => {
+                      void api
+                        .patchSession(sessionId, { lastChunkId: chunk.id })
+                        .then((u) =>
+                          setSessions((prev) =>
+                            prev.map((s) => (s.id === u.id ? { ...s, lastChunkId: u.lastChunkId } : s))
+                          )
+                        )
+                        .catch(() => {});
+                    }, 450);
                   }
                 }}
                 onChangeSplitMode={(nextMode, page) => {
@@ -1074,7 +1133,12 @@ export default function App() {
                   setLectureTab('reader');
                 }}
                 onQuizAttemptSaved={() => void refreshDashboard()}
-                onReviewCompleted={() => void refreshDashboard()}
+                onReviewCompleted={(updatedNote) => {
+                  if (updatedNote) {
+                    setNotes((prev) => prev.map((n) => (n.id === updatedNote.id ? updatedNote : n)));
+                  }
+                  void refreshDashboard();
+                }}
               />
             )}
           </>

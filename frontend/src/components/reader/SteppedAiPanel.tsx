@@ -85,6 +85,13 @@ export function SteppedAiPanel({
 
   // Response state
   const reqSeq = useRef(0);
+  const lastCallRef = useRef<{
+    mode: ExplainMode;
+    questionText?: string;
+    targetLang: 'ar' | 'en';
+    nextScope: 'paragraph' | 'lecture';
+    helpLevel?: HelpLevel;
+  } | null>(null);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [result, setResult] = useState<ExplainChunkResponse | null>(null);
@@ -108,6 +115,7 @@ export function SteppedAiPanel({
     helpLevel?: HelpLevel
   ) => {
     const seq = ++reqSeq.current;
+    lastCallRef.current = { mode, questionText, targetLang, nextScope, helpLevel };
     setLoading(true);
     setErrorMsg(null);
     setNoteSaved(false);
@@ -483,7 +491,10 @@ export function SteppedAiPanel({
                     type="button"
                     onClick={() => {
                       setScope(sc);
-                      handleRequestFull(fullMode, lang, sc);
+                      setErrorMsg(null);
+                      if (sc === 'paragraph') {
+                        handleRequestFull(fullMode, lang, 'paragraph');
+                      }
                     }}
                     className="px-2.5 py-1 rounded-full text-[11px] border cursor-pointer"
                     style={
@@ -613,7 +624,14 @@ export function SteppedAiPanel({
           <span>{errorMsg}</span>
           <button
             type="button"
-            onClick={() => handleRequestFull()}
+            onClick={() => {
+              const last = lastCallRef.current;
+              if (last) {
+                void callExplain(last.mode, last.questionText, last.targetLang, last.nextScope, last.helpLevel);
+              } else {
+                handleRequestFull();
+              }
+            }}
             className="inline-flex items-center gap-1 underline shrink-0 cursor-pointer"
           >
             <RefreshCw className="h-3 w-3" />

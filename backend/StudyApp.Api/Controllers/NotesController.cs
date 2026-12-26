@@ -62,7 +62,7 @@ public sealed class NotesController(AppDbContext db) : ControllerBase
         var query = db.StudyNotes
             .AsNoTracking()
             .Where(n => n.UserId == userId
-                && (n.SourceType == NoteSourceType.GlossaryTerm || n.InReviewQueue || n.ReviewCount > 0));
+                && (n.SourceType == NoteSourceType.GlossaryTerm || n.InReviewQueue));
 
         if (projectId.HasValue)
         {
@@ -234,6 +234,7 @@ public sealed class NotesController(AppDbContext db) : ControllerBase
             note.MemoryHook = string.IsNullOrWhiteSpace(request.MemoryHook) ? null : request.MemoryHook.Trim();
         }
 
+        note.Version += 1;
         note.UpdatedAt = now;
         await db.SaveChangesAsync(ct);
 

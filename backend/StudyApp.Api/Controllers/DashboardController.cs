@@ -406,7 +406,7 @@ public sealed class DashboardController(AppDbContext db) : ControllerBase
 
         // 5. Due Flashcards across all courses
         var dueCards = notes
-            .Where(n => (n.SourceType == NoteSourceType.GlossaryTerm || n.InReviewQueue || n.ReviewCount > 0)
+            .Where(n => (n.SourceType == NoteSourceType.GlossaryTerm || n.InReviewQueue)
                 && (n.NextReviewAt == null || n.NextReviewAt <= now))
             .OrderBy(n => n.NextReviewAt ?? DateTimeOffset.MinValue)
             .ToList();

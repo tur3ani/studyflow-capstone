@@ -13,6 +13,7 @@ interface ActiveRecallViewProps {
     pageNumber: number;
     beforeText: string;
     afterText: string;
+    sessionId?: string;
   }) => Promise<void>;
   onJumpToChunkInReader: (chunkId: string) => void;
 }
@@ -368,6 +369,7 @@ export function ActiveRecallView({
                         pageNumber: selectedChunks[0].pageNumber,
                         beforeText: tpBefore.trim(),
                         afterText: tpAfter.trim(),
+                        sessionId: activeSession?.id,
                       });
                       setTpSaved(true);
                     }}

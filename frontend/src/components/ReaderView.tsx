@@ -33,6 +33,7 @@ import type {
 import { LectureOutlineDrawer } from './reader/LectureOutlineDrawer';
 import { HIGHLIGHT_SWATCHES, PassageBlock } from './reader/PassageBlock';
 import { SteppedAiPanel } from './reader/SteppedAiPanel';
+import { resolveHighlightOffsets } from '../utils/highlightSegments';
 
 export type ReaderSplitMode = 'none' | 'notes' | 'pdf';
 
@@ -191,6 +192,7 @@ export function ReaderView({
     setSelectedPageFilter('all');
     setManualComposeChunkId(null);
     setActiveAiPanel(null);
+    setAiGlossary([]);
     setFloatingSel(null);
     setFocusedSplitNoteId(null);
     pdfBlobRef.current = null;
@@ -415,12 +417,7 @@ export function ReaderView({
   ) => {
     setFloatingSel(null);
     const quoteText = selectedQuote?.trim() || chunk.content.slice(0, 180).trim();
-    const resolvedStart =
-      typeof start === 'number' && start >= 0 ? start : Math.max(0, chunk.content.indexOf(quoteText));
-    const resolvedEnd =
-      typeof end === 'number' && end > resolvedStart
-        ? end
-        : Math.min(chunk.content.length, resolvedStart + quoteText.length);
+    const offsets = resolveHighlightOffsets(chunk.content, quoteText, start, end);
 
     const existingCount = (highlightsByChunk.get(chunk.id) ?? []).length;
 
@@ -435,8 +432,8 @@ export function ReaderView({
       sourceType: 'Highlight',
       highlightColor: color,
       highlightQuote: quoteText,
-      highlightStart: resolvedStart,
-      highlightEnd: resolvedEnd,
+      highlightStart: offsets.start,
+      highlightEnd: offsets.end,
     });
 
     if (existingCount >= 5) {
@@ -1005,6 +1002,7 @@ export function ReaderView({
                         {/* Stepped AI & Classmate Panel */}
                         {isAiOpen && canUseAiExplain && (
                           <SteppedAiPanel
+                            key={`${chunk.id}-${activeAiPanel.tab}-${activeAiPanel.term ?? ''}`}
                             chunk={chunk}
                             initialTab={activeAiPanel.tab}
                             initialTerm={activeAiPanel.term}
