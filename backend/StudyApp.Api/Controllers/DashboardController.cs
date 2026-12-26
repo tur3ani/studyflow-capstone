@@ -1,9 +1,12 @@
+using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using StudyApp.Api.Contracts;
 using StudyApp.Api.Data;
+using StudyApp.Api.Domain.Entities;
 using StudyApp.Api.Extensions;
+using StudyApp.Api.Services;
 
 namespace StudyApp.Api.Controllers;
 
@@ -12,6 +15,8 @@ namespace StudyApp.Api.Controllers;
 [Route("api/dashboard")]
 public sealed class DashboardController(AppDbContext db) : ControllerBase
 {
+    private static readonly JsonSerializerOptions JsonOpts = new(JsonSerializerDefaults.Web);
+
     [HttpGet]
     public async Task<ActionResult<DashboardResponse>> Get(CancellationToken ct)
     {
@@ -23,6 +28,7 @@ public sealed class DashboardController(AppDbContext db) : ControllerBase
         }
 
         var dailyGoal = Math.Clamp(user.DailyGoalPoints, 2, 50);
+        var now = DateTimeOffset.UtcNow;
 
         var projects = await db.Projects
             .AsNoTracking()
@@ -50,16 +56,47 @@ public sealed class DashboardController(AppDbContext db) : ControllerBase
             })
             .ToListAsync(ct);
 
+        var docMap = documents.ToDictionary(d => d.Id);
+
         var notes = await db.StudyNotes
             .AsNoTracking()
             .Where(n => n.UserId == userId)
-            .Select(n => new { n.Id, n.ProjectId, n.DocumentId, n.ChunkId, n.SourcePageNumber, n.UpdatedAt })
+            .Select(n => new
+            {
+                n.Id,
+                n.ProjectId,
+                n.DocumentId,
+                n.ChunkId,
+                n.SourcePageNumber,
+                n.SourceType,
+                n.InReviewQueue,
+                n.ReviewCount,
+                n.NextReviewAt,
+                n.LastConfidence,
+                n.LastRecallCorrect,
+                n.UpdatedAt
+            })
             .ToListAsync(ct);
 
         var sessions = await db.StudySessions
             .AsNoTracking()
             .Where(s => s.UserId == userId)
-            .Select(s => new { s.Id, s.ProjectId, s.DocumentId, s.RecallText, s.StartedAt })
+            .Select(s => new
+            {
+                s.Id,
+                s.ProjectId,
+                s.DocumentId,
+                s.Mode,
+                s.Status,
+                s.RecallText,
+                s.ReadingQuestion,
+                s.ReadingQuestionAnswer,
+                s.TurningPointsJson,
+                s.HelpLevelUsed,
+                s.LastChunkId,
+                s.StartedAt,
+                s.CompletedAt
+            })
             .ToListAsync(ct);
 
         var attempts = await db.QuizAttempts
@@ -80,11 +117,30 @@ public sealed class DashboardController(AppDbContext db) : ControllerBase
             })
             .ToListAsync(ct);
 
-        // 1. Build 84-day (12-week) activity heatmap scaled dynamically to user's DailyGoalPoints:
-        //    - Lecture import: +2 pts
-        //    - Note / Highlight / Glossary saved or edited: +2 pts
-        //    - Study session started: +1 pt (+3 pts if closed-book independent recall written)
-        //    - Quiz attempt submitted: +1 pt
+        var upcomingPlans = await db.CalendarEntries
+            .AsNoTracking()
+            .Where(c => c.UserId == userId && c.Status == "planned")
+            .OrderBy(c => c.ScheduledDate)
+            .ThenByDescending(c => c.CreatedAt)
+            .Take(5)
+            .Select(c => new CalendarEntryDto(
+                c.Id,
+                c.ProjectId,
+                string.IsNullOrWhiteSpace(c.Project.CourseCode)
+                    ? c.Project.Name
+                    : $"{c.Project.CourseCode} · {c.Project.Name}",
+                c.DocumentId,
+                c.Document != null ? c.Document.Title : null,
+                c.ChunkId,
+                c.SessionId,
+                c.Title,
+                c.CueText,
+                c.ScheduledDate.ToString("yyyy-MM-dd"),
+                c.Status,
+                c.CreatedAt))
+            .ToListAsync(ct);
+
+        // 1. Build 84-day (12-week) activity heatmap scaled dynamically to user's DailyGoalPoints
         var today = DateOnly.FromDateTime(DateTime.UtcNow);
         var startDay = today.AddDays(-83);
         var activityByDay = new Dictionary<DateOnly, int>();
@@ -100,7 +156,8 @@ public sealed class DashboardController(AppDbContext db) : ControllerBase
 
         foreach (var d in documents) AddActivity(d.CreatedAt, 2);
         foreach (var n in notes) AddActivity(n.UpdatedAt, 2);
-        foreach (var s in sessions) AddActivity(s.StartedAt, string.IsNullOrWhiteSpace(s.RecallText) ? 1 : 3);
+        foreach (var s in sessions.Where(s => s.Mode is not ("quiz" or "manual_quiz")))
+            AddActivity(s.StartedAt, string.IsNullOrWhiteSpace(s.RecallText) ? 1 : 3);
         foreach (var a in attempts) AddActivity(a.AttemptedAt, 1);
 
         var heatmap = new List<HeatmapDayDto>(84);
@@ -128,7 +185,6 @@ public sealed class DashboardController(AppDbContext db) : ControllerBase
 
         var todayPoints = activityByDay.GetValueOrDefault(today);
 
-        // Streak calculation (consecutive days with activity)
         var streak = 0;
         var cursor = today;
         if (!activityByDay.ContainsKey(cursor))
@@ -211,7 +267,6 @@ public sealed class DashboardController(AppDbContext db) : ControllerBase
             }
         }
 
-        // Also include specific missed quiz passages inside detailed weak points
         var missedAttempts = attempts
             .Where(a => a.IsCorrect == false || (a.Score.HasValue && a.Score.Value < 60m))
             .OrderByDescending(a => a.AttemptedAt)
@@ -231,8 +286,7 @@ public sealed class DashboardController(AppDbContext db) : ControllerBase
                 PageNumber: missed.PageNumber));
         }
 
-        // 3. Synthesize General Cross-Course Weak Points (high-level patterns for main Dashboard summary;
-        //    later enrichable by the Python AI observation endpoint using these exact SQL aggregates)
+        // 3. General Weak Points
         var generalWeakPoints = new List<GeneralInsightDto>();
 
         if (missedAttempts.Count > 0)
@@ -277,6 +331,159 @@ public sealed class DashboardController(AppDbContext db) : ControllerBase
                 AffectedCount: remaining));
         }
 
+        // 4. Continue Studying (exclude quiz, manual_quiz, reader_assist)
+        ContinueStudyingDto? continueStudying = null;
+        var resumableSession = sessions
+            .Where(s => s.Mode is "guided" or "3_steps" && docMap.ContainsKey(s.DocumentId))
+            .OrderBy(s => s.Status == StudySessionStatus.Completed ? 1 : 0)
+            .ThenByDescending(s => s.CompletedAt ?? s.StartedAt)
+            .FirstOrDefault();
+
+        if (resumableSession is not null && docMap.TryGetValue(resumableSession.DocumentId, out var sessionDoc))
+        {
+            var targetChunkId = resumableSession.LastChunkId ?? sessionDoc.FirstChunkId;
+            var targetPage = sessionDoc.FirstPage ?? 1;
+            if (resumableSession.LastChunkId.HasValue)
+            {
+                var foundPage = await db.DocumentChunks
+                    .AsNoTracking()
+                    .Where(c => c.Id == resumableSession.LastChunkId.Value)
+                    .Select(c => (int?)c.PageNumber)
+                    .FirstOrDefaultAsync(ct);
+                if (foundPage.HasValue) targetPage = foundPage.Value;
+            }
+
+            continueStudying = new ContinueStudyingDto(
+                ProjectId: resumableSession.ProjectId,
+                CourseName: projectMap.GetValueOrDefault(resumableSession.ProjectId, "Course"),
+                DocumentId: sessionDoc.Id,
+                DocumentTitle: sessionDoc.Title,
+                ChunkId: targetChunkId,
+                PageNumber: targetPage,
+                SessionId: resumableSession.Status != StudySessionStatus.Completed ? resumableSession.Id : null,
+                SessionMode: resumableSession.Mode,
+                ReadingQuestion: string.IsNullOrWhiteSpace(resumableSession.ReadingQuestionAnswer)
+                    ? resumableSession.ReadingQuestion
+                    : null,
+                UpdatedAt: resumableSession.CompletedAt ?? resumableSession.StartedAt);
+        }
+        else
+        {
+            var latestNote = notes
+                .Where(n => n.DocumentId.HasValue && docMap.ContainsKey(n.DocumentId.Value))
+                .OrderByDescending(n => n.UpdatedAt)
+                .FirstOrDefault();
+
+            if (latestNote?.DocumentId is Guid noteDocId && docMap.TryGetValue(noteDocId, out var noteDoc))
+            {
+                continueStudying = new ContinueStudyingDto(
+                    ProjectId: noteDoc.ProjectId,
+                    CourseName: projectMap.GetValueOrDefault(noteDoc.ProjectId, "Course"),
+                    DocumentId: noteDoc.Id,
+                    DocumentTitle: noteDoc.Title,
+                    ChunkId: latestNote.ChunkId ?? noteDoc.FirstChunkId,
+                    PageNumber: latestNote.SourcePageNumber ?? noteDoc.FirstPage ?? 1,
+                    SessionId: null,
+                    SessionMode: null,
+                    ReadingQuestion: null,
+                    UpdatedAt: latestNote.UpdatedAt);
+            }
+            else if (documents.OrderByDescending(d => d.CreatedAt).FirstOrDefault() is { } latestDoc)
+            {
+                continueStudying = new ContinueStudyingDto(
+                    ProjectId: latestDoc.ProjectId,
+                    CourseName: projectMap.GetValueOrDefault(latestDoc.ProjectId, "Course"),
+                    DocumentId: latestDoc.Id,
+                    DocumentTitle: latestDoc.Title,
+                    ChunkId: latestDoc.FirstChunkId,
+                    PageNumber: latestDoc.FirstPage ?? 1,
+                    SessionId: null,
+                    SessionMode: null,
+                    ReadingQuestion: null,
+                    UpdatedAt: latestDoc.CreatedAt);
+            }
+        }
+
+        // 5. Due Flashcards across all courses
+        var dueCards = notes
+            .Where(n => (n.SourceType == NoteSourceType.GlossaryTerm || n.InReviewQueue || n.ReviewCount > 0)
+                && (n.NextReviewAt == null || n.NextReviewAt <= now))
+            .OrderBy(n => n.NextReviewAt ?? DateTimeOffset.MinValue)
+            .ToList();
+
+        Guid? mostOverdueProjectId = dueCards.FirstOrDefault()?.ProjectId;
+
+        // 6. How I Learn metrics
+        var reviewedNotes = notes.Where(n => n.ReviewCount > 0 && n.LastRecallCorrect.HasValue).ToList();
+        var calibration = new ConfidenceCalibrationDto(
+            SureAndRight: reviewedNotes.Count(n => n.LastConfidence == "sure" && n.LastRecallCorrect == true),
+            SureAndMissed: reviewedNotes.Count(n => n.LastConfidence == "sure" && n.LastRecallCorrect == false),
+            UncertainAndRight: reviewedNotes.Count(n => n.LastConfidence != "sure" && n.LastRecallCorrect == true),
+            UncertainAndMissed: reviewedNotes.Count(n => n.LastConfidence != "sure" && n.LastRecallCorrect == false));
+
+        var studySessionsForHelp = sessions
+            .Where(s => s.Mode is "guided" or "reader_assist" or "3_steps")
+            .ToList();
+
+        var helpLevels = new HelpLevelBreakdownDto(
+            None: studySessionsForHelp.Count(s => ReviewScheduler.NormalizeHelpLevel(s.HelpLevelUsed) == "none"),
+            Nudge: studySessionsForHelp.Count(s => ReviewScheduler.NormalizeHelpLevel(s.HelpLevelUsed) == "nudge"),
+            Clue: studySessionsForHelp.Count(s => ReviewScheduler.NormalizeHelpLevel(s.HelpLevelUsed) == "clue"),
+            Full: studySessionsForHelp.Count(s => ReviewScheduler.NormalizeHelpLevel(s.HelpLevelUsed) == "full"));
+
+        var allTurningPoints = new List<TurningPointSummaryDto>();
+        foreach (var s in studySessionsForHelp)
+        {
+            if (string.IsNullOrWhiteSpace(s.TurningPointsJson) || s.TurningPointsJson == "[]") continue;
+            try
+            {
+                var parsed = JsonSerializer.Deserialize<List<TurningPointDto>>(s.TurningPointsJson, JsonOpts);
+                if (parsed is null) continue;
+                var docTitle = docMap.TryGetValue(s.DocumentId, out var d) ? d.Title : "Lecture";
+                var cName = projectMap.GetValueOrDefault(s.ProjectId, "Course");
+                foreach (var tp in parsed)
+                {
+                    allTurningPoints.Add(new TurningPointSummaryDto(
+                        s.Id, s.ProjectId, cName, s.DocumentId, docTitle,
+                        tp.ChunkId, tp.PageNumber, tp.BeforeText, tp.AfterText, tp.CreatedAt));
+                }
+            }
+            catch
+            {
+                // Ignore malformed JSON rows safely
+            }
+        }
+
+        var openQuestions = sessions
+            .Where(s => s.Mode == "guided"
+                && !string.IsNullOrWhiteSpace(s.ReadingQuestion)
+                && string.IsNullOrWhiteSpace(s.ReadingQuestionAnswer)
+                && docMap.ContainsKey(s.DocumentId))
+            .OrderByDescending(s => s.StartedAt)
+            .Take(5)
+            .Select(s =>
+            {
+                var doc = docMap[s.DocumentId];
+                return new OpenQuestionDto(
+                    s.Id,
+                    s.ProjectId,
+                    projectMap.GetValueOrDefault(s.ProjectId, "Course"),
+                    s.DocumentId,
+                    doc.Title,
+                    s.LastChunkId ?? doc.FirstChunkId,
+                    doc.FirstPage ?? 1,
+                    s.ReadingQuestion!,
+                    s.StartedAt);
+            })
+            .ToList();
+
+        var howILearn = new HowILearnDto(
+            Calibration: calibration,
+            HelpLevels: helpLevels,
+            TurningPointsCount: allTurningPoints.Count,
+            RecentTurningPoints: allTurningPoints.OrderByDescending(x => x.CreatedAt).Take(5).ToList(),
+            OpenQuestions: openQuestions);
+
         var recallCount = sessions.Count(s => !string.IsNullOrWhiteSpace(s.RecallText));
         var totalIndependentSignals = recallCount * 2 + attempts.Count(a => a.IsCorrect == true) + notes.Count;
         var totalTarget = Math.Max(1, documents.Count * 4);
@@ -300,6 +507,11 @@ public sealed class DashboardController(AppDbContext db) : ControllerBase
             Heatmap: heatmap,
             GeneralWeakPoints: generalWeakPoints.Take(4).ToList(),
             StrongPoints: strongPoints.OrderByDescending(x => x.ScorePercent).Take(5).ToList(),
-            DetailedWeakPoints: detailedWeakPoints.OrderBy(x => x.ScorePercent).ToList()));
+            DetailedWeakPoints: detailedWeakPoints.OrderBy(x => x.ScorePercent).ToList(),
+            ContinueStudying: continueStudying,
+            UpcomingPlans: upcomingPlans,
+            DueFlashcardsCount: dueCards.Count,
+            MostOverdueProjectId: mostOverdueProjectId,
+            HowILearn: howILearn));
     }
 }

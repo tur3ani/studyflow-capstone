@@ -23,6 +23,60 @@ public sealed record InsightPointDto(
     Guid? ChunkId,
     int? PageNumber);
 
+public sealed record ContinueStudyingDto(
+    Guid ProjectId,
+    string CourseName,
+    Guid DocumentId,
+    string DocumentTitle,
+    Guid? ChunkId,
+    int PageNumber,
+    Guid? SessionId,
+    string? SessionMode,
+    string? ReadingQuestion,
+    DateTimeOffset UpdatedAt);
+
+public sealed record ConfidenceCalibrationDto(
+    int SureAndRight,
+    int SureAndMissed,
+    int UncertainAndRight,
+    int UncertainAndMissed);
+
+public sealed record HelpLevelBreakdownDto(
+    int None,
+    int Nudge,
+    int Clue,
+    int Full);
+
+public sealed record TurningPointSummaryDto(
+    Guid SessionId,
+    Guid ProjectId,
+    string CourseName,
+    Guid DocumentId,
+    string DocumentTitle,
+    Guid? ChunkId,
+    int? PageNumber,
+    string BeforeText,
+    string AfterText,
+    DateTimeOffset CreatedAt);
+
+public sealed record OpenQuestionDto(
+    Guid SessionId,
+    Guid ProjectId,
+    string CourseName,
+    Guid DocumentId,
+    string DocumentTitle,
+    Guid? ChunkId,
+    int PageNumber,
+    string Question,
+    DateTimeOffset CreatedAt);
+
+public sealed record HowILearnDto(
+    ConfidenceCalibrationDto Calibration,
+    HelpLevelBreakdownDto HelpLevels,
+    int TurningPointsCount,
+    IReadOnlyList<TurningPointSummaryDto> RecentTurningPoints,
+    IReadOnlyList<OpenQuestionDto> OpenQuestions);
+
 public sealed record DashboardResponse(
     string DisplayName,
     string Email,
@@ -41,4 +95,9 @@ public sealed record DashboardResponse(
     IReadOnlyList<HeatmapDayDto> Heatmap,
     IReadOnlyList<GeneralInsightDto> GeneralWeakPoints,
     IReadOnlyList<InsightPointDto> StrongPoints,
-    IReadOnlyList<InsightPointDto> DetailedWeakPoints);
+    IReadOnlyList<InsightPointDto> DetailedWeakPoints,
+    ContinueStudyingDto? ContinueStudying,
+    IReadOnlyList<CalendarEntryDto> UpcomingPlans,
+    int DueFlashcardsCount,
+    Guid? MostOverdueProjectId,
+    HowILearnDto HowILearn);
