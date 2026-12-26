@@ -1,9 +1,10 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import {
   AlertTriangle,
+  Check,
   FileSearch,
   Highlighter,
-  MessageCircleQuestion,
+  Layers,
   NotebookPen,
   Sparkles,
 } from 'lucide-react';
@@ -29,7 +30,7 @@ interface PassageBlockProps {
   isSelected: boolean;
   isCitationHighlighted: boolean;
   chunkHighlights: StudyNoteDto[];
-  noteCount: number;
+  chunkNotes: StudyNoteDto[];
   isRecalled: boolean;
   canUseAiExplain: boolean;
   canUseClassmateProbe: boolean;
@@ -40,6 +41,8 @@ interface PassageBlockProps {
   onOpenPdfPage: () => void;
   onOpenAi: (initialTab: 'ai' | 'classmate') => void;
   onClickPaintedHighlight: (noteId: string) => void;
+  onOpenNoteInSplit: (noteId: string) => void;
+  onToggleNoteFlashcard: (note: StudyNoteDto) => Promise<void>;
   setRef: (el: HTMLElement | null) => void;
   children?: ReactNode;
 }
@@ -49,7 +52,7 @@ export function PassageBlock({
   isSelected,
   isCitationHighlighted,
   chunkHighlights,
-  noteCount,
+  chunkNotes,
   isRecalled,
   canUseAiExplain,
   canUseClassmateProbe,
@@ -60,9 +63,14 @@ export function PassageBlock({
   onOpenPdfPage,
   onOpenAi,
   onClickPaintedHighlight,
+  onOpenNoteInSplit,
+  onToggleNoteFlashcard,
   setRef,
   children,
 }: PassageBlockProps) {
+  const [showSwatchMenu, setShowSwatchMenu] = useState(false);
+  const [togglingNoteId, setTogglingNoteId] = useState<string | null>(null);
+
   const segments = buildHighlightSegments(
     chunk.content,
     chunkHighlights.map((h) => ({
@@ -75,6 +83,7 @@ export function PassageBlock({
   );
 
   const hasHighlights = chunkHighlights.length > 0;
+  const noteCount = chunkNotes.length;
   const statusColor = isRecalled
     ? 'var(--sage)'
     : noteCount > 0 || hasHighlights
@@ -85,7 +94,6 @@ export function PassageBlock({
     <article
       ref={setRef}
       onClick={onSelect}
-      onMouseUp={onMouseUp}
       className={`group rounded-2xl border p-5 transition relative ${
         isCitationHighlighted ? 'citation-pulse' : ''
       }`}
@@ -94,9 +102,9 @@ export function PassageBlock({
         borderColor: isSelected ? 'var(--border-strong)' : 'var(--border-subtle)',
       }}
     >
-      {/* Top Meta + Progressive Hover Actions */}
+      {/* Top Meta + Calm Progressive Actions */}
       <div className="flex items-center justify-between gap-2 mb-2.5 flex-wrap">
-        <div className="flex items-center gap-2 min-w-0">
+        <div className="flex items-center gap-2 min-w-0 flex-1">
           {statusColor !== 'transparent' && (
             <span
               className="h-2 w-2 rounded-full shrink-0"
@@ -104,7 +112,7 @@ export function PassageBlock({
               title={isRecalled ? 'Practiced in Active Recall' : 'Marked with notes or highlights'}
             />
           )}
-          <span className="font-mono-tech text-[10px]" style={{ color: 'var(--ink-muted)' }}>
+          <span className="font-mono-tech text-[10px] shrink-0" style={{ color: 'var(--ink-muted)' }}>
             #{chunk.chunkIndex}
           </span>
           {chunk.heading && (
@@ -112,43 +120,54 @@ export function PassageBlock({
               {chunk.heading}
             </span>
           )}
-          {noteCount > 0 && (
-            <span
-              className="text-[10px] px-1.5 py-0.5 rounded-full font-mono-tech"
-              style={{ backgroundColor: 'var(--warm-soft)', color: 'var(--warm)' }}
-            >
-              {noteCount} note{noteCount > 1 ? 's' : ''}
-            </span>
-          )}
         </div>
 
-        {/* Hover / Active Action Bar */}
+        {/* Calm Hover / Active Action Bar (reduced to 3-4 quiet actions) */}
         <div
-          className={`flex items-center gap-1 transition-opacity ${
-            isSelected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+          className={`flex items-center gap-1.5 transition-opacity relative ${
+            isSelected || showSwatchMenu ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
           }`}
           onClick={(e) => e.stopPropagation()}
         >
-          {/* 4-Color Quick Highlight Dots */}
-          <div
-            className="inline-flex items-center gap-1 rounded-full border px-2 py-1"
-            style={{
-              backgroundColor: 'var(--bg-elevated)',
-              borderColor: 'var(--border-subtle)',
-            }}
-            title="Highlight passage"
-          >
-            <Highlighter className="h-3 w-3 mr-0.5" style={{ color: 'var(--ink-muted)' }} />
-            {HIGHLIGHT_SWATCHES.map((sw) => (
-              <button
-                key={sw.key}
-                type="button"
-                title={sw.label}
-                onClick={() => onQuickHighlight(sw.key)}
-                className="h-2.5 w-2.5 rounded-full cursor-pointer transition-transform hover:scale-125"
-                style={{ backgroundColor: sw.dot }}
-              />
-            ))}
+          {/* Single Highlight button that expands color dots on click */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setShowSwatchMenu((v) => !v)}
+              title="Highlight key sentence (or drag-select any text)"
+              className="inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] transition cursor-pointer hover:opacity-85"
+              style={{
+                backgroundColor: showSwatchMenu ? 'var(--warm-soft)' : 'var(--bg-elevated)',
+                borderColor: showSwatchMenu ? 'var(--warm-border)' : 'var(--border-subtle)',
+                color: showSwatchMenu ? 'var(--warm)' : 'var(--ink-secondary)',
+              }}
+            >
+              <Highlighter className="h-3 w-3" />
+            </button>
+
+            {showSwatchMenu && (
+              <div
+                className="absolute right-0 top-full mt-1.5 z-20 flex items-center gap-1.5 rounded-full border px-2.5 py-1.5 shadow-xl"
+                style={{
+                  backgroundColor: 'var(--bg-surface)',
+                  borderColor: 'var(--border-strong)',
+                }}
+              >
+                {HIGHLIGHT_SWATCHES.map((sw) => (
+                  <button
+                    key={sw.key}
+                    type="button"
+                    title={sw.label}
+                    onClick={() => {
+                      setShowSwatchMenu(false);
+                      onQuickHighlight(sw.key);
+                    }}
+                    className="h-3.5 w-3.5 rounded-full cursor-pointer transition-transform hover:scale-125"
+                    style={{ backgroundColor: sw.dot }}
+                  />
+                ))}
+              </div>
+            )}
           </div>
 
           <button
@@ -168,7 +187,7 @@ export function PassageBlock({
           <button
             type="button"
             onClick={onOpenPdfPage}
-            title={`Open original PDF at page ${chunk.pageNumber}`}
+            title={`Open original source at page ${chunk.pageNumber}`}
             className="inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-mono-tech transition cursor-pointer hover:opacity-85"
             style={{
               backgroundColor: 'var(--bg-elevated)',
@@ -184,6 +203,11 @@ export function PassageBlock({
             <button
               type="button"
               onClick={() => onOpenAi('ai')}
+              title={
+                canUseClassmateProbe
+                  ? 'Stepped AI help & Explain to a Classmate'
+                  : 'Stepped AI explanation'
+              }
               className="inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium transition cursor-pointer hover:opacity-90"
               style={{
                 backgroundColor: 'var(--accent-soft)',
@@ -192,30 +216,13 @@ export function PassageBlock({
               }}
             >
               <Sparkles className="h-3 w-3" />
-              <span>Ask AI</span>
-            </button>
-          )}
-
-          {canUseClassmateProbe && !chunk.needsOcr && (
-            <button
-              type="button"
-              onClick={() => onOpenAi('classmate')}
-              title="Teach this passage to a simulated classmate who asks follow-up questions"
-              className="inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium transition cursor-pointer hover:opacity-90"
-              style={{
-                backgroundColor: 'var(--sage-soft)',
-                borderColor: 'var(--sage-border)',
-                color: 'var(--sage)',
-              }}
-            >
-              <MessageCircleQuestion className="h-3 w-3" />
-              <span>Classmate</span>
+              <span>AI</span>
             </button>
           )}
         </div>
       </div>
 
-      {/* OCR Warning or Inline Highlighted Passage Content */}
+      {/* OCR Warning or Inline Highlighted Passage Content (mouseup scoped strictly to passage <p>) */}
       {chunk.needsOcr ? (
         <div
           className="rounded-xl border p-3.5 text-xs flex items-start gap-2.5"
@@ -233,6 +240,7 @@ export function PassageBlock({
       ) : (
         <p
           dir="auto"
+          onMouseUp={onMouseUp}
           className="text-[15px] leading-[1.8] whitespace-pre-wrap"
           style={{ color: 'var(--ink-primary)' }}
         >
@@ -261,6 +269,89 @@ export function PassageBlock({
             );
           })}
         </p>
+      )}
+
+      {/* Organic Inline Saved Note Chips (visible right under the passage with 1-click Flashcard bridge) */}
+      {chunkNotes.length > 0 && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="mt-3 pt-2.5 border-t space-y-1.5"
+          style={{ borderColor: 'var(--border-subtle)' }}
+        >
+          {chunkNotes.slice(0, 3).map((note) => {
+            const inCards = note.sourceType === 'GlossaryTerm' || Boolean(note.inReviewQueue);
+            const busy = togglingNoteId === note.id;
+            return (
+              <div
+                key={note.id}
+                className="flex items-center justify-between gap-2 rounded-xl border px-3 py-1.5 text-[11px]"
+                style={{
+                  backgroundColor: 'var(--bg-elevated)',
+                  borderColor: 'var(--border-subtle)',
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={() => onOpenNoteInSplit(note.id)}
+                  className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer hover:opacity-85"
+                >
+                  <NotebookPen className="h-3 w-3 shrink-0" style={{ color: 'var(--warm)' }} />
+                  <span className="font-medium truncate" dir="auto" style={{ color: 'var(--ink-primary)' }}>
+                    {note.title}
+                  </span>
+                  <span className="truncate hidden sm:inline" dir="auto" style={{ color: 'var(--ink-muted)' }}>
+                    — {note.contentMarkdown.replace(/\s+/g, ' ').slice(0, 60)}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={busy || note.sourceType === 'GlossaryTerm'}
+                  onClick={async () => {
+                    setTogglingNoteId(note.id);
+                    try {
+                      await onToggleNoteFlashcard(note);
+                    } finally {
+                      setTogglingNoteId(null);
+                    }
+                  }}
+                  title={
+                    inCards
+                      ? 'Scheduled in Flashcards review queue'
+                      : 'Add this note directly to Flashcards'
+                  }
+                  className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] shrink-0 cursor-pointer transition disabled:opacity-60"
+                  style={
+                    inCards
+                      ? {
+                          backgroundColor: 'var(--sage-soft)',
+                          borderColor: 'var(--sage-border)',
+                          color: 'var(--sage)',
+                        }
+                      : {
+                          backgroundColor: 'var(--bg-surface)',
+                          borderColor: 'var(--border-subtle)',
+                          color: 'var(--ink-muted)',
+                        }
+                  }
+                >
+                  {inCards ? <Check className="h-2.5 w-2.5" /> : <Layers className="h-2.5 w-2.5" />}
+                  <span>{inCards ? 'In Flashcards' : '+ Flashcard'}</span>
+                </button>
+              </div>
+            );
+          })}
+          {chunkNotes.length > 3 && (
+            <button
+              type="button"
+              onClick={() => onOpenNoteInSplit(chunkNotes[3].id)}
+              className="text-[11px] hover:underline cursor-pointer pl-1"
+              style={{ color: 'var(--ink-muted)' }}
+            >
+              +{chunkNotes.length - 3} more note{chunkNotes.length - 3 === 1 ? '' : 's'} in Split Notes
+            </button>
+          )}
+        </div>
       )}
 
       {/* Inline Composers / Stepped AI Slot */}

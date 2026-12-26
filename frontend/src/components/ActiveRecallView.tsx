@@ -1,11 +1,12 @@
-import { useMemo, useState } from 'react';
-import { ArrowRight, Brain, CheckCircle2, Eye, Sparkles } from 'lucide-react';
-import type { DocumentDetailDto, StudySessionDto } from '../types/models';
+import { useEffect, useMemo, useState } from 'react';
+import { ArrowRight, Brain, CheckCircle2, Eye, HelpCircle, Layers, Sparkles } from 'lucide-react';
+import type { DocumentChunkDto, DocumentDetailDto, StudySessionDto } from '../types/models';
 
 interface ActiveRecallViewProps {
   projectId: string | null;
   document: DocumentDetailDto | null;
   sessions: StudySessionDto[];
+  preselectedChunkIds?: string[];
   onCreateSession: (goal: string, selectedChunkIds: string[]) => Promise<StudySessionDto>;
   onSaveRecall: (sessionId: string, recallText: string) => Promise<StudySessionDto>;
   onSaveTurningPoint?: (payload: {
@@ -15,6 +16,13 @@ interface ActiveRecallViewProps {
     afterText: string;
     sessionId?: string;
   }) => Promise<void>;
+  onSaveManualFlashcard?: (payload: {
+    chunk: DocumentChunkDto;
+    front: string;
+    back: string;
+  }) => Promise<void>;
+  onOpenFlashcards?: () => void;
+  onOpenQuizzes?: () => void;
   onJumpToChunkInReader: (chunkId: string) => void;
 }
 
@@ -22,20 +30,31 @@ export function ActiveRecallView({
   projectId,
   document,
   sessions,
+  preselectedChunkIds,
   onCreateSession,
   onSaveRecall,
   onSaveTurningPoint,
+  onSaveManualFlashcard,
+  onOpenFlashcards,
+  onOpenQuizzes,
   onJumpToChunkInReader,
 }: ActiveRecallViewProps) {
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [goal, setGoal] = useState('Explain key concepts in my own words without checking notes');
-  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [selectedIds, setSelectedIds] = useState<string[]>(preselectedChunkIds ?? []);
   const [activeSession, setActiveSession] = useState<StudySessionDto | null>(null);
   const [recallText, setRecallText] = useState('');
   const [busy, setBusy] = useState(false);
   const [tpBefore, setTpBefore] = useState('');
   const [tpAfter, setTpAfter] = useState('');
   const [tpSaved, setTpSaved] = useState(false);
+  const [tpCardSaved, setTpCardSaved] = useState(false);
+
+  useEffect(() => {
+    if (preselectedChunkIds && preselectedChunkIds.length > 0) {
+      setSelectedIds(preselectedChunkIds);
+    }
+  }, [preselectedChunkIds]);
 
   const recallSessions = useMemo(
     () => sessions.filter((s) => s.mode === '3_steps' && (!document || s.documentId === document.id)),
@@ -239,24 +258,23 @@ export function ActiveRecallView({
                   Write what you remember — before checking the lecture
                 </h2>
                 <p className="text-xs mt-1" style={{ color: 'var(--ink-secondary)' }}>
-                  Your original wording is saved separately in PostgreSQL so you can always see what
-                  you recalled independently vs. what AI helped you fill in later.
+                  Your own wording is saved privately so you can always see what you remembered independently vs. what you refined later.
                 </p>
               </div>
               <span
-                className="text-[11px] font-medium px-2.5 py-1 rounded-full"
+                className="text-[11px] font-medium px-2.5 py-1 rounded-full shrink-0"
                 style={{ backgroundColor: 'var(--sage-soft)', color: 'var(--sage)' }}
               >
-                {selectedChunks.length} passages in scope
+                {selectedChunks.length} passage{selectedChunks.length === 1 ? '' : 's'} in scope
               </span>
             </div>
 
             <textarea
-              rows={10}
+              rows={7}
               dir="auto"
               value={recallText}
               onChange={(e) => setRecallText(e.target.value)}
-              placeholder="Example: Elasticity means scaling servers up when traffic increases and scaling down when demand drops..."
+              placeholder="Write everything you remember in your own words before checking the source..."
               className="w-full rounded-2xl border p-4 text-sm leading-relaxed focus:outline-none"
               style={{
                 backgroundColor: 'var(--bg-canvas)',
@@ -360,28 +378,98 @@ export function ActiveRecallView({
                       color: 'var(--ink-primary)',
                     }}
                   />
-                  <button
-                    type="button"
-                    disabled={!tpBefore.trim() || !tpAfter.trim() || tpSaved}
-                    onClick={async () => {
-                      await onSaveTurningPoint({
-                        chunkId: selectedChunks[0].id,
-                        pageNumber: selectedChunks[0].pageNumber,
-                        beforeText: tpBefore.trim(),
-                        afterText: tpAfter.trim(),
-                        sessionId: activeSession?.id,
-                      });
-                      setTpSaved(true);
-                    }}
-                    className="rounded-full border px-3 py-1 text-[11px] font-medium cursor-pointer disabled:opacity-40"
-                    style={{
-                      backgroundColor: tpSaved ? 'var(--sage-soft)' : 'var(--warm-soft)',
-                      borderColor: tpSaved ? 'var(--sage-border)' : 'var(--warm-border)',
-                      color: tpSaved ? 'var(--sage)' : 'var(--warm)',
-                    }}
-                  >
-                    {tpSaved ? 'Turning Point Saved' : 'Save Turning Point'}
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={!tpBefore.trim() || !tpAfter.trim() || tpSaved}
+                      onClick={async () => {
+                        await onSaveTurningPoint({
+                          chunkId: selectedChunks[0].id,
+                          pageNumber: selectedChunks[0].pageNumber,
+                          beforeText: tpBefore.trim(),
+                          afterText: tpAfter.trim(),
+                          sessionId: activeSession?.id,
+                        });
+                        setTpSaved(true);
+                      }}
+                      className="rounded-full border px-3 py-1 text-[11px] font-medium cursor-pointer disabled:opacity-40"
+                      style={{
+                        backgroundColor: tpSaved ? 'var(--sage-soft)' : 'var(--warm-soft)',
+                        borderColor: tpSaved ? 'var(--sage-border)' : 'var(--warm-border)',
+                        color: tpSaved ? 'var(--sage)' : 'var(--warm)',
+                      }}
+                    >
+                      {tpSaved ? 'Turning Point Saved' : 'Save Turning Point'}
+                    </button>
+
+                    {onSaveManualFlashcard && (
+                      <button
+                        type="button"
+                        disabled={!tpAfter.trim() || tpCardSaved}
+                        onClick={async () => {
+                          await onSaveManualFlashcard({
+                            chunk: selectedChunks[0],
+                            front: tpBefore.trim()
+                              ? `Clarify: ${tpBefore.trim().slice(0, 90)}`
+                              : `${selectedChunks[0].heading || `Passage #${selectedChunks[0].chunkIndex}`}`,
+                            back: tpAfter.trim(),
+                          });
+                          setTpCardSaved(true);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-full border px-3 py-1 text-[11px] font-medium cursor-pointer disabled:opacity-40"
+                        style={{
+                          backgroundColor: tpCardSaved ? 'var(--sage-soft)' : 'var(--bg-canvas)',
+                          borderColor: tpCardSaved ? 'var(--sage-border)' : 'var(--border-subtle)',
+                          color: tpCardSaved ? 'var(--sage)' : 'var(--ink-secondary)',
+                        }}
+                      >
+                        <Layers className="h-3 w-3" />
+                        <span>{tpCardSaved ? 'Saved as Flashcard' : 'Turn into Flashcard'}</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* Organic Next-Step Bridge after Recall Comparison */}
+              {(onOpenFlashcards || onOpenQuizzes) && (
+                <div
+                  className="pt-4 mt-4 border-t flex flex-wrap items-center gap-2"
+                  style={{ borderColor: 'var(--border-subtle)' }}
+                >
+                  <span className="text-[11px] mr-1" style={{ color: 'var(--ink-muted)' }}>
+                    Keep momentum:
+                  </span>
+                  {onOpenFlashcards && (
+                    <button
+                      type="button"
+                      onClick={onOpenFlashcards}
+                      className="inline-flex items-center gap-1 rounded-full border px-3 py-1 text-[11px] font-medium cursor-pointer"
+                      style={{
+                        backgroundColor: 'var(--sage-soft)',
+                        borderColor: 'var(--sage-border)',
+                        color: 'var(--sage)',
+                      }}
+                    >
+                      <Layers className="h-3 w-3" />
+                      <span>Practice Flashcards</span>
+                    </button>
+                  )}
+                  {onOpenQuizzes && (
+                    <button
+                      type="button"
+                      onClick={onOpenQuizzes}
+                      className="inline-flex items-center gap-1 rounded-full border px-3 py-1 text-[11px] font-medium cursor-pointer"
+                      style={{
+                        backgroundColor: 'var(--accent-soft)',
+                        borderColor: 'var(--accent-border)',
+                        color: 'var(--accent)',
+                      }}
+                    >
+                      <HelpCircle className="h-3 w-3" />
+                      <span>Test in Quiz</span>
+                    </button>
+                  )}
                 </div>
               )}
             </div>

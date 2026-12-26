@@ -9,6 +9,7 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  Compass,
   Flame,
   HelpCircle,
   Info,
@@ -16,9 +17,9 @@ import {
   NotebookPen,
   Play,
   Settings,
-  Sparkles,
   Target,
   TrendingUp,
+  Upload,
   X,
 } from 'lucide-react';
 import { useTheme } from '../context/ThemeContext';
@@ -28,12 +29,16 @@ import type {
   DashboardResponse,
   InsightPointDto,
   OpenQuestionDto,
+  ProjectSummaryDto,
   TurningPointSummaryDto,
 } from '../types/models';
 import { ConstellationBrain } from './ConstellationBrain';
 
 interface DashboardHomeProps {
   dashboard: DashboardResponse | null;
+  firstProject?: ProjectSummaryDto | null;
+  onOpenFirstCourse?: () => void;
+  onTriggerQuickImport?: () => void;
   onUpdateDailyGoal: (goalPoints: number) => Promise<void>;
   onOpenSettings: () => void;
   onJumpToInsight: (insight: InsightPointDto) => Promise<void>;
@@ -50,6 +55,9 @@ const HEATMAP_COLORS_DARK = ['#121218', '#153932', '#176656', '#4a47b8', '#8052f
 
 export function DashboardHome({
   dashboard,
+  firstProject,
+  onOpenFirstCourse,
+  onTriggerQuickImport,
   onUpdateDailyGoal,
   onOpenSettings,
   onJumpToInsight,
@@ -99,116 +107,150 @@ export function DashboardHome({
   const dailyGoal = dashboard?.dailyGoalPoints ?? 6;
   const todayPoints = dashboard?.todayPoints ?? 0;
   const todayPct = Math.min(100, Math.round((todayPoints / Math.max(1, dailyGoal)) * 100));
+  const hasStudyHistory =
+    (dashboard?.totalLectures ?? 0) > 0 ||
+    (dashboard?.totalNotes ?? 0) > 0 ||
+    (dashboard?.totalRecallSessions ?? 0) > 0;
 
   return (
-    <div className="flex-1 overflow-y-auto px-6 sm:px-10 lg:px-14 py-9">
-      <div className="max-w-5xl mx-auto space-y-8">
-        {/* 1. Constellation Velvet Hero Banner — Profile + Sculptural Greeting + Living Brain Field */}
+    <div className="flex-1 overflow-y-auto px-6 sm:px-10 lg:px-12 py-6">
+      <div className="max-w-5xl mx-auto space-y-6">
+        {/* 1. Compact Constellation Hero Strip — keeps primary study actions comfortably above the fold */}
         <section
-          className="rounded-3xl border p-7 sm:p-9 relative overflow-hidden"
+          className="rounded-3xl border px-6 py-5 sm:px-7 sm:py-6 relative overflow-hidden"
           style={{
             backgroundColor: 'var(--bg-surface)',
             borderColor: 'var(--border-subtle)',
           }}
         >
-          <div className="grid lg:grid-cols-[1.35fr_0.85fr] items-center gap-6 relative z-10">
-            <div className="space-y-5">
-              <div className="flex items-center gap-3">
-                <div
-                  className="h-11 w-11 rounded-full flex items-center justify-center text-sm font-semibold border shrink-0"
-                  style={{
-                    backgroundColor: 'var(--accent-soft)',
-                    borderColor: 'var(--accent-border)',
-                    color: 'var(--accent)',
-                  }}
-                >
-                  {initials || 'S'}
-                </div>
-                <div>
-                  <div className="eyebrow-spark">Knowledge Constellation</div>
-                  <div className="text-xs mt-0.5" style={{ color: 'var(--ink-muted)' }}>
-                    {dashboard?.email} · {dashboard?.preferredLanguage?.toUpperCase() ?? 'AR'} / EN
+          <div className="grid lg:grid-cols-[1.5fr_0.65fr] items-center gap-5 relative z-10">
+            <div className="space-y-3.5">
+              <div className="flex items-center justify-between gap-3 flex-wrap">
+                <div className="flex items-center gap-3">
+                  <div
+                    className="h-10 w-10 rounded-full flex items-center justify-center text-xs font-semibold border shrink-0"
+                    style={{
+                      backgroundColor: 'var(--accent-soft)',
+                      borderColor: 'var(--accent-border)',
+                      color: 'var(--accent)',
+                    }}
+                  >
+                    {initials || 'S'}
+                  </div>
+                  <div>
+                    <h1 className="font-editorial text-2xl sm:text-3xl">
+                      {dashboard?.displayName ?? 'Student Studio'}
+                    </h1>
+                    <div className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+                      {dashboard?.email} · {dashboard?.preferredLanguage?.toUpperCase() ?? 'EN'}
+                    </div>
                   </div>
                 </div>
-              </div>
-
-              <div>
-                <h1 className="font-editorial text-4xl sm:text-5xl">
-                  {dashboard?.displayName ?? 'Student Studio'}
-                </h1>
-                <p className="text-airy text-sm sm:text-base mt-2 max-w-lg" style={{ color: 'var(--ink-secondary)' }}>
-                  Your courses live in the sidebar. Track daily consistency, spot weak concepts
-                  early, and build independent recall over time.
-                </p>
-              </div>
-
-              {/* Chromatic Status Sparks + Today's Goal Inline Bar */}
-              <div className="flex flex-wrap items-center gap-3 pt-1">
-                <span
-                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium border"
-                  style={{
-                    backgroundColor: 'var(--warm-soft)',
-                    borderColor: 'var(--warm-border)',
-                    color: 'var(--warm)',
-                  }}
-                >
-                  <Flame className="h-3.5 w-3.5" />
-                  {dashboard?.currentStreakDays ?? 0} day streak
-                </span>
-
-                <span
-                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium border"
-                  style={{
-                    backgroundColor: 'var(--sage-soft)',
-                    borderColor: 'var(--sage-border)',
-                    color: 'var(--sage)',
-                  }}
-                >
-                  <Target className="h-3.5 w-3.5" />
-                  {dashboard?.independenceScorePercent ?? 0}% Independence
-                </span>
 
                 <button
                   type="button"
                   onClick={onOpenSettings}
-                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs transition cursor-pointer hover:opacity-80"
-                  style={{ color: 'var(--ink-muted)' }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-[11px] transition cursor-pointer hover:opacity-80"
+                  style={{
+                    backgroundColor: 'var(--bg-canvas)',
+                    borderColor: 'var(--border-subtle)',
+                    color: 'var(--ink-muted)',
+                  }}
                 >
-                  <Settings className="h-3.5 w-3.5" />
+                  <Settings className="h-3 w-3" />
                   Preferences
                 </button>
               </div>
 
-              {/* Sleek Today's Goal Progress Strip */}
-              <div className="max-w-md pt-1 space-y-1.5">
-                <div className="flex items-center justify-between text-[11px]">
-                  <span className="uppercase tracking-[0.06em] font-semibold" style={{ color: 'var(--ink-muted)' }}>
-                    Today's Goal
-                  </span>
-                  <span
-                    className="font-mono-tech font-medium"
-                    style={{ color: todayPct >= 100 ? 'var(--sage)' : 'var(--warm)' }}
-                  >
-                    {todayPoints} / {dailyGoal} pts ({todayPct}%)
-                  </span>
+              {!hasStudyHistory ? (
+                <div className="space-y-3 pt-1">
+                  <p className="text-airy text-sm max-w-lg" style={{ color: 'var(--ink-secondary)' }}>
+                    Ready to start? Import a lecture (PDF, TXT, or Markdown) into your course to
+                    read calmly, highlight key concepts, and build active recall at your own pace.
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    {onTriggerQuickImport && (
+                      <button
+                        type="button"
+                        onClick={onTriggerQuickImport}
+                        className="btn-iris inline-flex items-center gap-1.5 px-5 py-2 text-xs uppercase cursor-pointer"
+                      >
+                        <Upload className="h-3.5 w-3.5" />
+                        <span>Import First Lecture</span>
+                      </button>
+                    )}
+                    {firstProject && onOpenFirstCourse && (
+                      <button
+                        type="button"
+                        onClick={onOpenFirstCourse}
+                        className="inline-flex items-center gap-1.5 rounded-full border px-4 py-2 text-xs font-medium cursor-pointer"
+                        style={{
+                          backgroundColor: 'var(--bg-canvas)',
+                          borderColor: 'var(--border-subtle)',
+                          color: 'var(--ink-secondary)',
+                        }}
+                      >
+                        <span>
+                          Open {firstProject.courseCode ? `${firstProject.courseCode} · ` : ''}
+                          {firstProject.name}
+                        </span>
+                        <ArrowRight className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
                 </div>
-                <div
-                  className="h-1.5 rounded-full overflow-hidden"
-                  style={{ backgroundColor: 'var(--bg-hover)' }}
-                >
+              ) : (
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <span
+                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium border"
+                      style={{
+                        backgroundColor: 'var(--warm-soft)',
+                        borderColor: 'var(--warm-border)',
+                        color: 'var(--warm)',
+                      }}
+                    >
+                      <Flame className="h-3.5 w-3.5" />
+                      {dashboard?.currentStreakDays ?? 0} day streak
+                    </span>
+
+                    {(dashboard?.independenceScorePercent ?? 0) > 0 && (
+                      <span
+                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium border"
+                        style={{
+                          backgroundColor: 'var(--sage-soft)',
+                          borderColor: 'var(--sage-border)',
+                          color: 'var(--sage)',
+                        }}
+                      >
+                        <Target className="h-3.5 w-3.5" />
+                        {dashboard?.independenceScorePercent ?? 0}% Independence
+                      </span>
+                    )}
+
+                    <span className="font-mono-tech text-[11px] ml-auto" style={{ color: todayPct >= 100 ? 'var(--sage)' : 'var(--warm)' }}>
+                      Today: {todayPoints} / {dailyGoal} pts ({todayPct}%)
+                    </span>
+                  </div>
+
                   <div
-                    className="h-full rounded-full transition-all duration-500"
-                    style={{
-                      width: `${Math.max(todayPoints > 0 ? 6 : 0, todayPct)}%`,
-                      backgroundColor: todayPct >= 100 ? 'var(--sage)' : 'var(--accent)',
-                    }}
-                  />
+                    className="h-1.5 rounded-full overflow-hidden"
+                    style={{ backgroundColor: 'var(--bg-hover)' }}
+                  >
+                    <div
+                      className="h-full rounded-full transition-all duration-500"
+                      style={{
+                        width: `${Math.max(todayPoints > 0 ? 6 : 0, todayPct)}%`,
+                        backgroundColor: todayPct >= 100 ? 'var(--sage)' : 'var(--accent)',
+                      }}
+                    />
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
 
-            {/* Living Procedural Knowledge Constellation */}
-            <div className="h-[190px] sm:h-[220px] w-full">
+            {/* Compact Living Constellation Accent */}
+            <div className="hidden lg:block h-[116px] w-full">
               <ConstellationBrain
                 variant="dashboard"
                 energy={Math.max(35, dashboard?.independenceScorePercent ?? 50)}
@@ -390,7 +432,7 @@ export function DashboardHome({
                   : { color: 'var(--ink-secondary)' }
               }
             >
-              <Sparkles className="h-3 w-3" />
+              <Compass className="h-3 w-3" />
               <span>How I Learn</span>
               {((dashboard?.howILearn?.openQuestions?.length ?? 0) +
                 (dashboard?.howILearn?.turningPointsCount ?? 0)) > 0 && (

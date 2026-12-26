@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { ArrowRight, Moon, Sun } from 'lucide-react';
+import { ArrowRight, Eye, EyeOff, Moon, Sun } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { BrandMark } from './BrandMark';
@@ -12,6 +12,8 @@ export function AuthPage() {
   const [email, setEmail] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [preferredLanguage, setPreferredLanguage] = useState<'en' | 'ar'>('en');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -23,7 +25,7 @@ export function AuthPage() {
       if (mode === 'login') {
         await login(email, password);
       } else {
-        await register(email, displayName, password);
+        await register(email, displayName, password, preferredLanguage);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Authentication failed.');
@@ -34,7 +36,7 @@ export function AuthPage() {
 
   return (
     <div
-      className="min-h-screen flex flex-col lg:flex-row relative overflow-hidden"
+      className="min-h-screen flex flex-col-reverse lg:flex-row relative overflow-hidden"
       style={{ backgroundColor: 'var(--bg-canvas)', color: 'var(--ink-primary)' }}
     >
       {/* Minimal Top-Right Theme Toggle */}
@@ -83,7 +85,7 @@ export function AuthPage() {
             <div className="flex flex-wrap items-center gap-6 pt-2 text-xs">
               <div className="flex items-center gap-2">
                 <span className="h-2 w-2 rounded-full" style={{ backgroundColor: 'var(--sage)' }} />
-                <span style={{ color: 'var(--ink-muted)' }}>100% Non-AI Core Pipeline</span>
+                <span style={{ color: 'var(--ink-muted)' }}>Works completely without AI</span>
               </div>
               <div className="flex items-center gap-2">
                 <span className="h-2 w-2 rounded-full" style={{ backgroundColor: 'var(--warm)' }} />
@@ -93,17 +95,17 @@ export function AuthPage() {
           </div>
 
           {/* Signature Procedural Chromatic Triangle Constellation */}
-          <div className="h-[280px] sm:h-[340px] lg:h-[400px] w-full">
+          <div className="h-[240px] sm:h-[320px] lg:h-[380px] w-full">
             <ConstellationBrain variant="hero" energy={85} />
           </div>
         </div>
 
         <div className="relative z-10 flex items-center gap-4 text-[11px] uppercase tracking-[0.08em]" style={{ color: 'var(--ink-muted)' }}>
-          <span>ASP.NET Core</span>
+          <span>Calm Reading</span>
           <span>·</span>
-          <span>PostgreSQL</span>
+          <span>Active Recall</span>
           <span>·</span>
-          <span>React Studio</span>
+          <span>Spaced Review</span>
         </div>
       </section>
 
@@ -169,16 +171,22 @@ export function AuthPage() {
           <form onSubmit={handleSubmit} className="space-y-4">
             {mode === 'register' && (
               <div>
-                <label className="block text-[11px] uppercase tracking-[0.06em] font-semibold mb-2" style={{ color: 'var(--ink-muted)' }}>
+                <label
+                  htmlFor="auth-display-name"
+                  className="block text-[11px] uppercase tracking-[0.06em] font-semibold mb-2"
+                  style={{ color: 'var(--ink-muted)' }}
+                >
                   Full Name
                 </label>
                 <input
+                  id="auth-display-name"
                   type="text"
                   required
                   minLength={2}
+                  autoComplete="name"
                   value={displayName}
                   onChange={(e) => setDisplayName(e.target.value)}
-                  placeholder="Mohammad Turani"
+                  placeholder="Alex Rivera"
                   className="w-full rounded-2xl border px-4 py-3 text-sm focus:outline-none transition"
                   style={{
                     backgroundColor: 'var(--bg-canvas)',
@@ -190,12 +198,18 @@ export function AuthPage() {
             )}
 
             <div>
-              <label className="block text-[11px] uppercase tracking-[0.06em] font-semibold mb-2" style={{ color: 'var(--ink-muted)' }}>
+              <label
+                htmlFor="auth-email"
+                className="block text-[11px] uppercase tracking-[0.06em] font-semibold mb-2"
+                style={{ color: 'var(--ink-muted)' }}
+              >
                 Email Address
               </label>
               <input
+                id="auth-email"
                 type="email"
                 required
+                autoComplete="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="student@university.edu"
@@ -209,24 +223,82 @@ export function AuthPage() {
             </div>
 
             <div>
-              <label className="block text-[11px] uppercase tracking-[0.06em] font-semibold mb-2" style={{ color: 'var(--ink-muted)' }}>
+              <label
+                htmlFor="auth-password"
+                className="block text-[11px] uppercase tracking-[0.06em] font-semibold mb-2"
+                style={{ color: 'var(--ink-muted)' }}
+              >
                 Password
               </label>
-              <input
-                type="password"
-                required
-                minLength={6}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="At least 6 characters"
-                className="w-full rounded-2xl border px-4 py-3 text-sm focus:outline-none transition"
-                style={{
-                  backgroundColor: 'var(--bg-canvas)',
-                  borderColor: 'var(--border-subtle)',
-                  color: 'var(--ink-primary)',
-                }}
-              />
+              <div className="relative">
+                <input
+                  id="auth-password"
+                  type={showPassword ? 'text' : 'password'}
+                  required
+                  minLength={6}
+                  autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="At least 6 characters"
+                  className="w-full rounded-2xl border pl-4 pr-11 py-3 text-sm focus:outline-none transition"
+                  style={{
+                    backgroundColor: 'var(--bg-canvas)',
+                    borderColor: 'var(--border-subtle)',
+                    color: 'var(--ink-primary)',
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((v) => !v)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 p-1.5 rounded-lg cursor-pointer hover:opacity-80"
+                  style={{ color: 'var(--ink-muted)' }}
+                >
+                  {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
             </div>
+
+            {mode === 'register' && (
+              <div>
+                <span
+                  className="block text-[11px] uppercase tracking-[0.06em] font-semibold mb-2"
+                  style={{ color: 'var(--ink-muted)' }}
+                >
+                  Study Language
+                </span>
+                <div className="grid grid-cols-2 gap-2">
+                  {(
+                    [
+                      ['en', 'English'],
+                      ['ar', 'العربية (Arabic + EN terms)'],
+                    ] as const
+                  ).map(([code, label]) => (
+                    <button
+                      key={code}
+                      type="button"
+                      onClick={() => setPreferredLanguage(code)}
+                      className="rounded-xl border px-3 py-2 text-xs font-medium transition cursor-pointer"
+                      style={
+                        preferredLanguage === code
+                          ? {
+                              backgroundColor: 'var(--accent-soft)',
+                              borderColor: 'var(--accent-border)',
+                              color: 'var(--accent)',
+                            }
+                          : {
+                              backgroundColor: 'var(--bg-canvas)',
+                              borderColor: 'var(--border-subtle)',
+                              color: 'var(--ink-secondary)',
+                            }
+                      }
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {error && (
               <div

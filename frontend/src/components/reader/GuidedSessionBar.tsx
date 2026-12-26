@@ -285,7 +285,7 @@ export function GuidedSessionBar({
               setParkOpen((v) => !v);
               setStuckOpen(false);
             }}
-            className="inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] cursor-pointer whitespace-nowrap"
             style={{
               backgroundColor: parkOpen ? 'var(--accent-soft)' : 'var(--bg-surface)',
               borderColor: parkOpen ? 'var(--accent-border)' : 'var(--border-subtle)',
@@ -295,7 +295,10 @@ export function GuidedSessionBar({
             <Cloud className="h-3 w-3" />
             <span>Park thought</span>
             {unresolvedThoughts > 0 && (
-              <span className="font-mono-tech text-[10px] px-1 rounded-full" style={{ backgroundColor: 'var(--warm-soft)', color: 'var(--warm)' }}>
+              <span
+                className="font-mono-tech text-[10px] px-1.5 py-0.5 rounded-full leading-none"
+                style={{ backgroundColor: 'var(--warm-soft)', color: 'var(--warm)' }}
+              >
                 {unresolvedThoughts}
               </span>
             )}
@@ -307,7 +310,7 @@ export function GuidedSessionBar({
               setStuckOpen((v) => !v);
               setParkOpen(false);
             }}
-            className="inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] cursor-pointer whitespace-nowrap"
             style={{
               backgroundColor: stuckOpen ? 'var(--warm-soft)' : 'var(--bg-surface)',
               borderColor: stuckOpen ? 'var(--warm-border)' : 'var(--border-subtle)',
@@ -321,7 +324,7 @@ export function GuidedSessionBar({
           <button
             type="button"
             onClick={onOpenWrapUp}
-            className="btn-iris inline-flex items-center gap-1 px-3 py-1 text-[11px] cursor-pointer"
+            className="btn-iris inline-flex items-center gap-1 px-3 py-1 text-[11px] cursor-pointer whitespace-nowrap"
           >
             <CheckCircle2 className="h-3 w-3" />
             <span>Wrap up</span>
@@ -329,11 +332,11 @@ export function GuidedSessionBar({
         </div>
       </div>
 
-      {/* Inline Reading Question Editor */}
+      {/* Floating Inline Reading Question Popover (never pushes lecture text down) */}
       {editingQuestion && (
         <div
-          className="mt-2.5 rounded-xl border p-3 space-y-2"
-          style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+          className="absolute left-5 right-5 top-full mt-2 z-30 max-w-xl rounded-2xl border p-3.5 space-y-2 shadow-2xl"
+          style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-strong)' }}
         >
           <input
             type="text"
@@ -374,10 +377,10 @@ export function GuidedSessionBar({
         </div>
       )}
 
-      {/* Park a Thought Popover */}
+      {/* Floating Park a Thought Popover */}
       {parkOpen && (
         <div
-          className="mt-2.5 rounded-xl border p-3 space-y-2.5"
+          className="absolute right-5 top-full mt-2 z-30 w-full max-w-md rounded-2xl border p-3.5 space-y-2.5 shadow-2xl"
           style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-strong)' }}
         >
           <div className="flex items-center justify-between text-xs font-medium">
@@ -424,10 +427,10 @@ export function GuidedSessionBar({
         </div>
       )}
 
-      {/* I'm Stuck 3-Path Calm Drawer */}
+      {/* Floating I'm Stuck 3-Path Calm Overlay (bounded height so the lecture never disappears) */}
       {stuckOpen && (
         <div
-          className="mt-2.5 rounded-2xl border p-4 space-y-3"
+          className="absolute left-5 right-5 top-full mt-2 z-30 max-w-3xl ml-auto rounded-2xl border p-4 space-y-3 shadow-2xl max-h-[65vh] overflow-y-auto"
           style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--warm-border)' }}
         >
           <div className="flex items-center justify-between">
@@ -695,26 +698,48 @@ export function GuidedSessionBar({
           )}
 
           {stuckPath === 'mindset' && (
-            <div className="rounded-xl border p-3 text-xs space-y-1.5" style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-subtle)' }}>
+            <div className="rounded-xl border p-3.5 text-xs space-y-2" style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-subtle)' }}>
               <div className="flex items-center gap-1.5 font-semibold" style={{ color: 'var(--warm)' }}>
                 <Sparkles className="h-3.5 w-3.5" />
-                <span>What your actual study record shows:</span>
+                <span>Ground yourself in real progress:</span>
               </div>
-              <ul className="space-y-1 text-[11px]" style={{ color: 'var(--ink-secondary)' }}>
-                <li>
-                  • You have already written <strong>{dashboard?.totalNotes ?? 0}</strong> notes/highlights and completed{' '}
-                  <strong>{dashboard?.totalRecallSessions ?? 0}</strong> closed-book recalls.
-                </li>
-                <li>
-                  • Turning points overcome so far: <strong>{dashboard?.howILearn?.turningPointsCount ?? 0}</strong>.
-                  Confusion right now is where a turning point starts, not a dead end.
-                </li>
-                {dashboard?.strongPoints?.[0] && (
-                  <li>
-                    • Recent strong lecture: <strong>{dashboard.strongPoints[0].title}</strong> ({dashboard.strongPoints[0].reason}).
-                  </li>
-                )}
-              </ul>
+              {(dashboard?.totalNotes ?? 0) === 0 && (dashboard?.totalRecallSessions ?? 0) === 0 ? (
+                <p className="text-[11px] leading-relaxed" style={{ color: 'var(--ink-secondary)' }}>
+                  Every difficult concept feels foggy on the first pass — that is normal, not a sign
+                  you can't learn it. Shrink the target to just <strong>one sentence</strong> in{' '}
+                  <strong>{activeChunk?.heading || `Passage #${activeChunk?.chunkIndex ?? 1}`}</strong> and
+                  write what it says in plain words.
+                </p>
+              ) : (
+                <ul className="space-y-1 text-[11px]" style={{ color: 'var(--ink-secondary)' }}>
+                  {(dashboard?.totalNotes ?? 0) > 0 && (
+                    <li>
+                      • You have already captured <strong>{dashboard!.totalNotes}</strong> note
+                      {dashboard!.totalNotes === 1 ? '' : 's'} &amp; highlight
+                      {dashboard!.totalNotes === 1 ? '' : 's'} in your own words.
+                    </li>
+                  )}
+                  {(dashboard?.totalRecallSessions ?? 0) > 0 && (
+                    <li>
+                      • Completed <strong>{dashboard!.totalRecallSessions}</strong> closed-book recall
+                      {dashboard!.totalRecallSessions === 1 ? '' : 's'}.
+                    </li>
+                  )}
+                  {(dashboard?.howILearn?.turningPointsCount ?? 0) > 0 && (
+                    <li>
+                      • Turning points overcome so far:{' '}
+                      <strong>{dashboard!.howILearn!.turningPointsCount}</strong>. Confusion right now
+                      is where the next one starts.
+                    </li>
+                  )}
+                  {dashboard?.strongPoints?.[0] && (
+                    <li>
+                      • Strong lecture on record: <strong>{dashboard.strongPoints[0].title}</strong> (
+                      {dashboard.strongPoints[0].reason}).
+                    </li>
+                  )}
+                </ul>
+              )}
             </div>
           )}
         </div>

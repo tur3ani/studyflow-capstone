@@ -80,7 +80,9 @@ export default function App() {
   const [pdfViewPage, setPdfViewPage] = useState<number>(1);
   const [focusedNoteId, setFocusedNoteId] = useState<string | null>(null);
   const [skippedGuidedDocIds, setSkippedGuidedDocIds] = useState<Set<string>>(() => new Set());
-  const [wrapUpOpen, setWrapUpOpen] = useState(false);
+  const [wrapUpSession, setWrapUpSession] = useState<StudySessionDto | null>(null);
+  const [returnContextBanner, setReturnContextBanner] = useState<{ label: string; detail?: string } | null>(null);
+  const [preselectedRecallChunkIds, setPreselectedRecallChunkIds] = useState<string[]>([]);
 
   const [toast, setToast] = useState<{ text: string; tone: 'info' | 'error' } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -431,6 +433,11 @@ export default function App() {
   };
 
   const handleContinueStudying = async (item: ContinueStudyingDto) => {
+    setReturnContextBanner(
+      item.readingQuestion
+        ? { label: 'Open reading question from your last session', detail: item.readingQuestion }
+        : null
+    );
     await jumpToCourseDocument(
       item.projectId,
       item.documentId,
@@ -445,6 +452,10 @@ export default function App() {
   };
 
   const handleJumpToCalendarEntry = async (entry: CalendarEntryDto) => {
+    setReturnContextBanner({
+      label: `Return Plan · ${entry.scheduledDate}`,
+      detail: entry.cueText || entry.title,
+    });
     await jumpToCourseDocument(
       entry.projectId,
       entry.documentId,
@@ -461,11 +472,37 @@ export default function App() {
   };
 
   const handleJumpToOpenQuestion = async (oq: OpenQuestionDto) => {
+    setReturnContextBanner({
+      label: `Open Reading Question · Page ${oq.pageNumber}`,
+      detail: oq.question,
+    });
     await jumpToCourseDocument(oq.projectId, oq.documentId, oq.chunkId, oq.pageNumber, 'reader');
   };
 
   const handleJumpToTurningPoint = async (tp: TurningPointSummaryDto) => {
+    setReturnContextBanner({
+      label: 'Revisiting your Turning Point',
+      detail: `${tp.beforeText} → ${tp.afterText}`,
+    });
     await jumpToCourseDocument(tp.projectId, tp.documentId, tp.chunkId, tp.pageNumber, 'reader');
+  };
+
+  const handleCreateStandaloneNote = async (title: string, content: string): Promise<StudyNoteDto | null> => {
+    if (!selectedProjectId) return null;
+    const created = await api.createNote({
+      projectId: selectedProjectId,
+      documentId: selectedDocument?.id ?? null,
+      chunkId: selectedChunkId ?? selectedDocument?.chunks[0]?.id ?? null,
+      title,
+      contentMarkdown: content,
+      sourcePageNumber: selectedDocument?.chunks.find((c) => c.id === selectedChunkId)?.pageNumber ?? 1,
+      language: user?.preferredLanguage === 'ar' ? 'ar' : 'en',
+      sourceType: 'Manual',
+    });
+    setNotes((prev) => [created, ...prev]);
+    await refreshDashboard();
+    notify('Note created');
+    return created;
   };
 
   const handleCreateSession = async (goal: string, selectedChunkIds: string[]) => {
@@ -625,9 +662,9 @@ export default function App() {
       lastChunkId: selectedChunkId ?? selectedDocument.chunks[0]?.id,
     });
     setSessions((prev) => [created, ...prev]);
-    setWrapUpOpen(false);
+    setWrapUpSession(null);
     await refreshDashboard();
-    notify(`Started ${payload.plannedMinutes}m guided session`);
+    notify(`Started ${payload.plannedMinutes}m focus session`);
   };
 
   const handleUpdateGuidedSession = async (patch: {
@@ -651,8 +688,9 @@ export default function App() {
     returnDate?: string;
     returnCue?: string;
   }) => {
-    if (!activeGuidedSession || !selectedProjectId || !selectedDocument) return;
-    const updated = await api.patchSession(activeGuidedSession.id, {
+    const targetSession = wrapUpSession ?? activeGuidedSession;
+    if (!targetSession || !selectedProjectId || !selectedDocument) return;
+    const updated = await api.patchSession(targetSession.id, {
       recallText: payload.recallText || undefined,
       readingQuestionAnswer: payload.readingQuestionAnswer,
       parkedThoughts: payload.parkedThoughts,
@@ -673,13 +711,12 @@ export default function App() {
       });
     }
 
-    setWrapUpOpen(false);
     setSkippedGuidedDocIds((prev) => new Set(prev).add(selectedDocument.id));
     await refreshDashboard();
     notify(
       payload.returnDate
-        ? `Session complete — return plan set for ${payload.returnDate}`
-        : 'Guided session completed'
+        ? `Session locked in — return plan set for ${payload.returnDate}`
+        : 'Focus session locked in'
     );
   };
 
@@ -688,10 +725,12 @@ export default function App() {
     setSplitMode('pdf');
   };
 
+  const dueFlashcardsCount = dashboard?.dueFlashcardsCount ?? 0;
+
   const lectureTabs: { id: LectureTab; label: string; icon: typeof BookOpen; badge?: number }[] = [
     { id: 'reader', label: 'Study Reader', icon: BookOpen },
     { id: 'notes', label: 'Notes', icon: NotebookPen, badge: notes.length },
-    { id: 'techniques', label: 'Techniques', icon: Compass },
+    { id: 'techniques', label: 'Techniques', icon: Compass, badge: dueFlashcardsCount > 0 ? dueFlashcardsCount : undefined },
   ];
 
   return (
@@ -714,24 +753,28 @@ export default function App() {
         }}
       />
 
-      {/* Toast Notification */}
+      {/* Calm Velvet / Paper Toast Notification */}
       {toast && (
         <div
-          className="fixed bottom-5 right-5 z-50 rounded-xl border px-4 py-2.5 text-xs font-medium shadow-lg flex items-center gap-2.5"
+          className="fixed bottom-5 right-5 z-50 rounded-2xl border px-4 py-2.5 text-xs font-medium shadow-xl flex items-center gap-2.5"
           style={
             toast.tone === 'error'
               ? {
-                  backgroundColor: 'var(--danger-soft)',
+                  backgroundColor: 'var(--bg-surface)',
                   borderColor: 'var(--danger)',
                   color: 'var(--danger)',
                 }
               : {
-                  backgroundColor: 'var(--ink-primary)',
-                  borderColor: 'var(--border-strong)',
-                  color: 'var(--bg-canvas)',
+                  backgroundColor: 'var(--bg-surface)',
+                  borderColor: 'var(--accent-border)',
+                  color: 'var(--ink-primary)',
                 }
           }
         >
+          <span
+            className="h-2 w-2 rounded-full shrink-0"
+            style={{ backgroundColor: toast.tone === 'error' ? 'var(--danger)' : 'var(--sage)' }}
+          />
           <span>{toast.text}</span>
         </div>
       )}
@@ -897,7 +940,7 @@ export default function App() {
             {/* Center: Lecture Studio Tabs ONLY when inside a Course */}
             {activeView === 'course' && (
               <nav
-                className="flex items-center rounded-2xl p-1 border"
+                className="flex items-center rounded-2xl p-1 border shrink-0"
                 style={{
                   backgroundColor: 'var(--bg-sidebar)',
                   borderColor: 'var(--border-subtle)',
@@ -911,7 +954,7 @@ export default function App() {
                       key={t.id}
                       type="button"
                       onClick={() => setLectureTab(t.id)}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-medium transition cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-medium transition cursor-pointer whitespace-nowrap shrink-0"
                       style={
                         active
                           ? {
@@ -923,7 +966,7 @@ export default function App() {
                       }
                     >
                       <Icon
-                        className="h-3.5 w-3.5"
+                        className="h-3.5 w-3.5 shrink-0"
                         style={{ color: active ? 'var(--accent)' : 'var(--ink-muted)' }}
                       />
                       <span>{t.label}</span>
@@ -931,8 +974,18 @@ export default function App() {
                         <span
                           className="font-mono-tech text-[10px] px-1.5 rounded-full"
                           style={{
-                            backgroundColor: active ? 'var(--accent-soft)' : 'var(--bg-hover)',
-                            color: active ? 'var(--accent)' : 'var(--ink-muted)',
+                            backgroundColor:
+                              t.id === 'techniques'
+                                ? 'var(--sage-soft)'
+                                : active
+                                  ? 'var(--accent-soft)'
+                                  : 'var(--bg-hover)',
+                            color:
+                              t.id === 'techniques'
+                                ? 'var(--sage)'
+                                : active
+                                  ? 'var(--accent)'
+                                  : 'var(--ink-muted)',
                           }}
                         >
                           {t.badge}
@@ -944,37 +997,39 @@ export default function App() {
               </nav>
             )}
 
-            {/* Right: Clean Command Palette + Theme (when collapsed) — Mode lives in Sidebar */}
+            {/* Right: Show Search + Theme ONLY when Sidebar is collapsed (avoids duplicate Ctrl K button) */}
             <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => setPaletteOpen(true)}
-                title="Command Palette (Ctrl+K)"
-                className="inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs transition cursor-pointer"
-                style={{
-                  backgroundColor: 'var(--bg-surface)',
-                  borderColor: 'var(--border-subtle)',
-                  color: 'var(--ink-muted)',
-                }}
-              >
-                <Search className="h-3.5 w-3.5" />
-                <kbd className="font-mono-tech text-[10px] hidden sm:inline">Ctrl K</kbd>
-              </button>
-
               {!sidebarOpen && (
-                <button
-                  type="button"
-                  onClick={toggleTheme}
-                  title="Toggle theme"
-                  className="p-2 rounded-xl border cursor-pointer"
-                  style={{
-                    backgroundColor: 'var(--bg-surface)',
-                    borderColor: 'var(--border-subtle)',
-                    color: 'var(--ink-secondary)',
-                  }}
-                >
-                  {theme === 'light' ? <Moon className="h-3.5 w-3.5" /> : <Sun className="h-3.5 w-3.5" />}
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setPaletteOpen(true)}
+                    title="Command Palette (Ctrl+K)"
+                    className="inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs transition cursor-pointer"
+                    style={{
+                      backgroundColor: 'var(--bg-surface)',
+                      borderColor: 'var(--border-subtle)',
+                      color: 'var(--ink-muted)',
+                    }}
+                  >
+                    <Search className="h-3.5 w-3.5" />
+                    <kbd className="font-mono-tech text-[10px] hidden sm:inline">Ctrl K</kbd>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={toggleTheme}
+                    title="Toggle theme"
+                    className="p-2 rounded-xl border cursor-pointer"
+                    style={{
+                      backgroundColor: 'var(--bg-surface)',
+                      borderColor: 'var(--border-subtle)',
+                      color: 'var(--ink-secondary)',
+                    }}
+                  >
+                    {theme === 'light' ? <Moon className="h-3.5 w-3.5" /> : <Sun className="h-3.5 w-3.5" />}
+                  </button>
+                </>
               )}
             </div>
           </header>
@@ -984,6 +1039,24 @@ export default function App() {
         {activeView === 'dashboard' && (
           <DashboardHome
             dashboard={dashboard}
+            firstProject={projects[0] ?? null}
+            onOpenFirstCourse={
+              projects[0]
+                ? () => {
+                    setSelectedProjectId(projects[0].id);
+                    setActiveView('course');
+                    setLectureTab('reader');
+                  }
+                : undefined
+            }
+            onTriggerQuickImport={
+              projects[0]
+                ? () => {
+                    if (!selectedProjectId) setSelectedProjectId(projects[0].id);
+                    fileInputRef.current?.click();
+                  }
+                : undefined
+            }
             onUpdateDailyGoal={handleUpdateDailyGoal}
             onOpenSettings={() => setActiveView('settings')}
             onJumpToInsight={handleJumpToInsight}
@@ -1007,14 +1080,34 @@ export default function App() {
                 document={selectedDocument}
                 notes={notes}
                 sessions={sessions}
-                defaultLanguage={user.preferredLanguage === 'en' ? 'en' : 'ar'}
+                defaultLanguage={user.preferredLanguage === 'ar' ? 'ar' : 'en'}
                 selectedChunkId={selectedChunkId}
                 highlightedChunkId={highlightedChunkId}
                 splitMode={splitMode}
                 pdfViewPage={pdfViewPage}
                 zenMode={zenMode}
+                returnContextBanner={returnContextBanner}
+                onDismissReturnBanner={() => setReturnContextBanner(null)}
+                hasActiveGuidedSession={Boolean(canUseGuidedSessions && activeGuidedSession)}
+                dueFlashcardsCount={dueFlashcardsCount}
+                onOpenWrapUp={() => {
+                  if (activeGuidedSession) setWrapUpSession(activeGuidedSession);
+                }}
+                onStartRecallFromReader={(chunkIds) => {
+                  setPreselectedRecallChunkIds(chunkIds);
+                  setInitialTechnique('recall');
+                  setLectureTab('techniques');
+                }}
+                onOpenFlashcardsFromReader={() => {
+                  setInitialTechnique('flashcards');
+                  setLectureTab('techniques');
+                }}
+                onOpenMindMapFromReader={() => {
+                  setInitialTechnique('mindmap');
+                  setLectureTab('techniques');
+                }}
                 guidedHeaderSlot={
-                  canUseGuidedSessions && selectedDocument && !zenMode && !wrapUpOpen ? (
+                  canUseGuidedSessions && selectedDocument && !zenMode && !wrapUpSession ? (
                     activeGuidedSession ? (
                       <GuidedSessionBar
                         session={activeGuidedSession}
@@ -1023,13 +1116,13 @@ export default function App() {
                           selectedDocument.chunks[0] ??
                           null
                         }
-                        defaultLanguage={user.preferredLanguage === 'en' ? 'en' : 'ar'}
+                        defaultLanguage={user.preferredLanguage === 'ar' ? 'ar' : 'en'}
                         canUseAiExplain={canUseAiExplain}
                         dashboard={dashboard}
                         onUpdateSession={handleUpdateGuidedSession}
                         onSaveNote={handleSaveNote}
                         onHelpLevelUsed={handleHelpLevelUsed}
-                        onOpenWrapUp={() => setWrapUpOpen(true)}
+                        onOpenWrapUp={() => setWrapUpSession(activeGuidedSession)}
                       />
                     ) : !skippedGuidedDocIds.has(selectedDocument.id) ? (
                       <GuidedSessionStart
@@ -1044,12 +1137,24 @@ export default function App() {
                   ) : null
                 }
                 guidedOverlaySlot={
-                  wrapUpOpen && activeGuidedSession && selectedDocument ? (
+                  wrapUpSession && selectedDocument ? (
                     <GuidedSessionWrapUp
-                      session={activeGuidedSession}
+                      session={wrapUpSession}
                       document={selectedDocument}
+                      dueFlashcardsCount={dueFlashcardsCount}
                       onComplete={handleCompleteGuidedSession}
-                      onCancel={() => setWrapUpOpen(false)}
+                      onOpenFlashcards={() => {
+                        setWrapUpSession(null);
+                        setInitialTechnique('flashcards');
+                        setLectureTab('techniques');
+                      }}
+                      onOpenHome={() => {
+                        setWrapUpSession(null);
+                        setActiveView('dashboard');
+                        void refreshDashboard();
+                      }}
+                      onFinishToReader={() => setWrapUpSession(null)}
+                      onCancel={() => setWrapUpSession(null)}
                     />
                   ) : null
                 }
@@ -1097,12 +1202,17 @@ export default function App() {
                 notes={notes}
                 activeDocumentId={selectedDocument?.id ?? null}
                 initialSelectedNoteId={focusedNoteId}
+                onCreateStandaloneNote={handleCreateStandaloneNote}
                 onUpdateNote={handleUpdateNote}
                 onDeleteNote={handleDeleteNote}
                 onJumpToSource={handleJumpToNoteSource}
                 onOpenSplitWithReader={() => {
                   setLectureTab('reader');
                   setSplitMode('notes');
+                }}
+                onOpenFlashcards={() => {
+                  setInitialTechnique('flashcards');
+                  setLectureTab('techniques');
                 }}
               />
             )}
@@ -1114,6 +1224,7 @@ export default function App() {
                 notes={notes}
                 sessions={sessions}
                 initialTechnique={initialTechnique}
+                preselectedRecallChunkIds={preselectedRecallChunkIds}
                 onCreateSession={handleCreateSession}
                 onSaveRecall={handleSaveRecall}
                 onSaveTurningPoint={handleSaveTurningPoint}

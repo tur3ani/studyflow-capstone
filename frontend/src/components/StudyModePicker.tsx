@@ -10,7 +10,7 @@ interface StudyModePickerProps {
   aiProviderMode?: string;
 }
 
-export function StudyModePicker({ aiProviderMode }: StudyModePickerProps) {
+export function StudyModePicker({ aiProviderMode: _aiProviderMode }: StudyModePickerProps) {
   const {
     prefs,
     activeProfileLabel,
@@ -74,17 +74,9 @@ export function StudyModePicker({ aiProviderMode }: StudyModePickerProps) {
             <div>
               <div className="text-xs font-semibold">Study Mode Profiles</div>
               <div className="text-[10px]" style={{ color: 'var(--ink-muted)' }}>
-                Pick a default profile or customize AI helpers
+                Choose how much guidance appears while you study
               </div>
             </div>
-            {aiProviderMode && activeFeatureCount > 0 && (
-              <span
-                className="font-mono-tech text-[10px] px-1.5 py-0.5 rounded"
-                style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--ink-muted)' }}
-              >
-                {aiProviderMode === 'mock' ? 'Mock AI' : 'Python'}
-              </span>
-            )}
           </div>
 
           {/* 3 Default Profiles */}
@@ -95,7 +87,10 @@ export function StudyModePicker({ aiProviderMode }: StudyModePickerProps) {
                 <button
                   key={profile.id}
                   type="button"
-                  onClick={() => selectProfile(profile.id)}
+                  onClick={() => {
+                    selectProfile(profile.id);
+                    setOpen(false);
+                  }}
                   className="w-full text-left rounded-xl border px-3 py-2.5 transition cursor-pointer flex items-start justify-between gap-2.5"
                   style={{
                     backgroundColor: selected ? 'var(--accent-soft)' : 'var(--bg-canvas)',

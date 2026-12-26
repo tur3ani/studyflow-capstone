@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowRight,
   Check,
   Columns2,
   Eye,
@@ -23,6 +24,7 @@ interface NotesViewProps {
   notes: StudyNoteDto[];
   activeDocumentId: string | null;
   initialSelectedNoteId?: string | null;
+  onCreateStandaloneNote?: (title: string, content: string) => Promise<StudyNoteDto | null>;
   onUpdateNote: (
     noteId: string,
     title: string,
@@ -33,6 +35,7 @@ interface NotesViewProps {
   onDeleteNote: (noteId: string) => Promise<void>;
   onJumpToSource: (note: StudyNoteDto, openPdf: boolean) => Promise<void>;
   onOpenSplitWithReader: () => void;
+  onOpenFlashcards?: () => void;
 }
 
 function renderInlineSpans(spans: InlineSpan[]) {
@@ -58,10 +61,12 @@ export function NotesView({
   notes,
   activeDocumentId,
   initialSelectedNoteId,
+  onCreateStandaloneNote,
   onUpdateNote,
   onDeleteNote,
   onJumpToSource,
   onOpenSplitWithReader,
+  onOpenFlashcards,
 }: NotesViewProps) {
   const [query, setQuery] = useState('');
   const [onlyCurrentDoc, setOnlyCurrentDoc] = useState(false);
@@ -77,6 +82,8 @@ export function NotesView({
   const [newTagInput, setNewTagInput] = useState('');
   const [editInReviewQueue, setEditInReviewQueue] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [togglingCard, setTogglingCard] = useState(false);
+  const [creatingNote, setCreatingNote] = useState(false);
   const [savedToast, setSavedToast] = useState(false);
 
   useEffect(() => {
@@ -174,47 +181,106 @@ export function NotesView({
     [viewMode, editContent]
   );
 
+  const handleCreateNewNote = async () => {
+    if (!onCreateStandaloneNote) return;
+    setCreatingNote(true);
+    try {
+      const created = await onCreateStandaloneNote('Untitled Study Note', 'Write your key concept or takeaway here...');
+      if (created) {
+        setSelectedNoteId(created.id);
+        setViewMode('edit');
+      }
+    } finally {
+      setCreatingNote(false);
+    }
+  };
+
+  const handleToggleFlashcardsImmediate = async () => {
+    if (!selectedNote || selectedNote.sourceType === 'GlossaryTerm') return;
+    const nextVal = !editInReviewQueue;
+    setEditInReviewQueue(nextVal);
+    setTogglingCard(true);
+    try {
+      await onUpdateNote(
+        selectedNote.id,
+        editTitle.trim() || selectedNote.title,
+        editContent,
+        selectedNote.version,
+        { tags: editTags, inReviewQueue: nextVal }
+      );
+      setSavedToast(true);
+    } catch {
+      setEditInReviewQueue(!nextVal);
+    } finally {
+      setTogglingCard(false);
+    }
+  };
+
   if (notes.length === 0) {
     return (
       <div className="flex-1 flex flex-col items-center justify-center p-10 text-center">
         <NotebookPen className="h-8 w-8 mb-3" style={{ color: 'var(--warm)' }} />
         <h2 className="font-editorial text-2xl font-medium">Your notebook is empty</h2>
         <p className="text-xs mt-2 max-w-md leading-relaxed" style={{ color: 'var(--ink-secondary)' }}>
-          Open any lecture in <strong>Study Reader</strong>, highlight phrases, write margin notes,
-          or refine an optional AI explanation and click <strong>Keep in Notes</strong>. Every note
-          stays anchored to its exact source page.
+          Highlight phrases or write margin notes while reading a lecture, or start a standalone note below.
+          Every lecture note stays anchored to its exact source page.
         </p>
+        {onCreateStandaloneNote && (
+          <button
+            type="button"
+            disabled={creatingNote}
+            onClick={() => void handleCreateNewNote()}
+            className="btn-iris mt-5 inline-flex items-center gap-1.5 px-5 py-2 text-xs uppercase cursor-pointer disabled:opacity-50"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span>{creatingNote ? 'Creating...' : 'New Note'}</span>
+          </button>
+        )}
       </div>
     );
   }
 
   return (
     <div className="flex-1 flex min-h-0 overflow-hidden">
-      {/* Left Master List */}
+      {/* Left Master List (compact width so the editor stays spacious at 1280px) */}
       <aside
-        className="w-80 shrink-0 border-r flex flex-col"
+        className="w-64 xl:w-72 shrink-0 border-r flex flex-col"
         style={{
           backgroundColor: 'var(--bg-elevated)',
           borderColor: 'var(--border-subtle)',
         }}
       >
         <div className="p-3 border-b space-y-2.5" style={{ borderColor: 'var(--border-subtle)' }}>
-          <div
-            className="flex items-center gap-2 rounded-xl border px-3 py-2"
-            style={{
-              backgroundColor: 'var(--bg-surface)',
-              borderColor: 'var(--border-subtle)',
-            }}
-          >
-            <Search className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--ink-muted)' }} />
-            <input
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Filter notes or #tags..."
-              className="flex-1 bg-transparent text-xs focus:outline-none"
-              style={{ color: 'var(--ink-primary)' }}
-            />
+          <div className="flex items-center gap-1.5">
+            <div
+              className="flex-1 flex items-center gap-2 rounded-xl border px-2.5 py-1.5 min-w-0"
+              style={{
+                backgroundColor: 'var(--bg-surface)',
+                borderColor: 'var(--border-subtle)',
+              }}
+            >
+              <Search className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--ink-muted)' }} />
+              <input
+                type="text"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Filter notes..."
+                className="flex-1 min-w-0 bg-transparent text-xs focus:outline-none"
+                style={{ color: 'var(--ink-primary)' }}
+              />
+            </div>
+
+            {onCreateStandaloneNote && (
+              <button
+                type="button"
+                disabled={creatingNote}
+                onClick={() => void handleCreateNewNote()}
+                title="New note"
+                className="btn-iris p-2 shrink-0 cursor-pointer disabled:opacity-50"
+              >
+                <Plus className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
 
           {allTags.length > 0 && (
@@ -337,30 +403,27 @@ export function NotesView({
 
       {/* Right Editorial Note Editor / Preview */}
       {selectedNote ? (
-        <main className="flex-1 flex flex-col min-w-0 overflow-y-auto px-8 lg:px-14 py-8">
+        <main className="flex-1 flex flex-col min-w-0 overflow-y-auto px-6 lg:px-10 py-7">
           <div className="max-w-3xl mx-auto w-full space-y-5">
-            {/* Top Bar: Source Anchor + Edit/Preview + In Flashcards + Save */}
-            <div className="flex flex-wrap items-center justify-between gap-3">
+            {/* Top Bar: Source Anchor + Edit/Preview + Instant Flashcards Bridge + Save */}
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
               {selectedNote.documentId ? (
                 <div
-                  className="inline-flex flex-wrap items-center gap-2 rounded-full border px-3 py-1.5 text-xs"
+                  className="inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs min-w-0"
                   style={{
                     backgroundColor: 'var(--accent-soft)',
                     borderColor: 'var(--accent-border)',
                     color: 'var(--accent)',
                   }}
                 >
-                  <span className="font-medium truncate max-w-[200px]" dir="auto">
-                    {selectedNote.documentTitle ?? 'Lecture'}
-                  </span>
-                  <span className="font-mono-tech text-[11px]">
-                    Page {selectedNote.sourcePageNumber ?? 1}
+                  <span className="font-mono-tech text-[11px] shrink-0">
+                    p.{selectedNote.sourcePageNumber ?? 1}
                     {selectedNote.chunkIndex ? ` · #${selectedNote.chunkIndex}` : ''}
                   </span>
                   <button
                     type="button"
                     onClick={() => void onJumpToSource(selectedNote, false)}
-                    className="inline-flex items-center gap-1 underline font-medium cursor-pointer ml-1"
+                    className="inline-flex items-center gap-1 underline font-medium cursor-pointer whitespace-nowrap"
                   >
                     <ExternalLink className="h-3 w-3" />
                     Passage
@@ -368,10 +431,10 @@ export function NotesView({
                   <button
                     type="button"
                     onClick={() => void onJumpToSource(selectedNote, true)}
-                    className="inline-flex items-center gap-1 underline font-medium cursor-pointer"
+                    className="inline-flex items-center gap-1 underline font-medium cursor-pointer whitespace-nowrap"
                   >
                     <FileSearch className="h-3 w-3" />
-                    PDF
+                    Source
                   </button>
                 </div>
               ) : (
@@ -380,7 +443,7 @@ export function NotesView({
                 </span>
               )}
 
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
                 {/* Edit / Preview Switcher */}
                 <div
                   className="inline-flex rounded-xl border p-0.5 text-[11px]"
@@ -414,15 +477,13 @@ export function NotesView({
                   </button>
                 </div>
 
-                {/* Explicit Flashcard Queue Opt-In Toggle */}
+                {/* Instant Flashcard Opt-In Toggle + Organic Practice Bridge */}
                 {selectedNote.sourceType !== 'GlossaryTerm' && (
                   <button
                     type="button"
-                    onClick={() => {
-                      setEditInReviewQueue((v) => !v);
-                      setSavedToast(false);
-                    }}
-                    className="inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-medium cursor-pointer"
+                    disabled={togglingCard}
+                    onClick={() => void handleToggleFlashcardsImmediate()}
+                    className="inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-medium cursor-pointer whitespace-nowrap disabled:opacity-50"
                     style={
                       editInReviewQueue
                         ? {
@@ -442,21 +503,27 @@ export function NotesView({
                   </button>
                 )}
 
-                <span
-                  className="font-mono-tech text-[11px] px-2 py-1 rounded-lg"
-                  style={{
-                    backgroundColor: 'var(--bg-elevated)',
-                    color: 'var(--ink-muted)',
-                  }}
-                >
-                  v{selectedNote.version}
-                </span>
+                {(editInReviewQueue || selectedNote.sourceType === 'GlossaryTerm') && onOpenFlashcards && (
+                  <button
+                    type="button"
+                    onClick={onOpenFlashcards}
+                    className="inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-medium cursor-pointer whitespace-nowrap"
+                    style={{
+                      backgroundColor: 'var(--accent-soft)',
+                      borderColor: 'var(--accent-border)',
+                      color: 'var(--accent)',
+                    }}
+                  >
+                    <span>Practice</span>
+                    <ArrowRight className="h-3 w-3" />
+                  </button>
+                )}
 
                 <button
                   type="button"
                   disabled={!isDirty || saving}
                   onClick={() => void handleSave()}
-                  className="btn-iris inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs cursor-pointer disabled:opacity-40"
+                  className="btn-iris inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs cursor-pointer disabled:opacity-40 whitespace-nowrap"
                   style={savedToast ? { backgroundColor: 'var(--sage)' } : undefined}
                 >
                   {savedToast ? <Check className="h-3.5 w-3.5" /> : <Save className="h-3.5 w-3.5" />}
@@ -467,7 +534,7 @@ export function NotesView({
                   type="button"
                   onClick={() => void onDeleteNote(selectedNote.id)}
                   title="Delete note"
-                  className="p-2 rounded-xl border transition cursor-pointer"
+                  className="p-1.5 rounded-xl border transition cursor-pointer"
                   style={{
                     backgroundColor: 'var(--bg-surface)',
                     borderColor: 'var(--border-subtle)',

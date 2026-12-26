@@ -1,9 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
+  ArrowRight,
   BookOpen,
+  Brain,
   Check,
+  CheckCircle2,
   Copy,
   FileSearch,
+  GitBranch,
   GripVertical,
   Highlighter,
   Layers,
@@ -33,7 +37,7 @@ import type {
 import { LectureOutlineDrawer } from './reader/LectureOutlineDrawer';
 import { HIGHLIGHT_SWATCHES, PassageBlock } from './reader/PassageBlock';
 import { SteppedAiPanel } from './reader/SteppedAiPanel';
-import { resolveHighlightOffsets } from '../utils/highlightSegments';
+import { extractFirstSentence, resolveHighlightOffsets } from '../utils/highlightSegments';
 
 export type ReaderSplitMode = 'none' | 'notes' | 'pdf';
 
@@ -83,6 +87,14 @@ interface ReaderViewProps {
   zenMode: boolean;
   guidedHeaderSlot?: ReactNode;
   guidedOverlaySlot?: ReactNode;
+  returnContextBanner?: { label: string; detail?: string } | null;
+  onDismissReturnBanner?: () => void;
+  hasActiveGuidedSession?: boolean;
+  dueFlashcardsCount?: number;
+  onOpenWrapUp?: () => void;
+  onStartRecallFromReader?: (chunkIds: string[]) => void;
+  onOpenFlashcardsFromReader?: () => void;
+  onOpenMindMapFromReader?: () => void;
   onToggleZen: () => void;
   onSelectChunk: (chunk: DocumentChunkDto) => void;
   onChangeSplitMode: (mode: ReaderSplitMode, page?: number) => void;
@@ -120,6 +132,14 @@ export function ReaderView({
   zenMode,
   guidedHeaderSlot,
   guidedOverlaySlot,
+  returnContextBanner,
+  onDismissReturnBanner,
+  hasActiveGuidedSession,
+  dueFlashcardsCount = 0,
+  onOpenWrapUp,
+  onStartRecallFromReader,
+  onOpenFlashcardsFromReader,
+  onOpenMindMapFromReader,
   onToggleZen,
   onSelectChunk,
   onChangeSplitMode,
@@ -138,9 +158,10 @@ export function ReaderView({
   const [outlineOpen, setOutlineOpen] = useState(false);
   const [selectedPageFilter, setSelectedPageFilter] = useState<number | 'all'>('all');
 
-  // Cached PDF Blob per document + fresh object URL per page jump so PDF ALWAYS starts on pressed page
+  // Cached original file Blob per document + fresh object URL per page jump (or plain text for .txt/.md)
   const pdfBlobRef = useRef<{ docId: string; blob: Blob } | null>(null);
   const [pdfIframeSrc, setPdfIframeSrc] = useState<string | null>(null);
+  const [plainSourceText, setPlainSourceText] = useState<string | null>(null);
   const [pdfRenderNonce, setPdfRenderNonce] = useState(0);
   const [pdfLoading, setPdfLoading] = useState(false);
   const [pdfError, setPdfError] = useState<string | null>(null);
@@ -197,7 +218,15 @@ export function ReaderView({
     setFocusedSplitNoteId(null);
     pdfBlobRef.current = null;
     setPdfIframeSrc(null);
+    setPlainSourceText(null);
   }, [doc?.id]);
+
+  // Prevent Outline + Right Split Pane from simultaneously crushing the reading column on standard laptop widths
+  useEffect(() => {
+    if (splitMode !== 'none' && outlineOpen && window.innerWidth < 1536) {
+      setOutlineOpen(false);
+    }
+  }, [splitMode, outlineOpen]);
 
   useEffect(() => {
     if (!highlightedChunkId) return;
@@ -211,42 +240,47 @@ export function ReaderView({
     return () => clearTimeout(t);
   }, [highlightedChunkId, doc?.id]);
 
-  // Load PDF blob once per document and generate a fresh object URL with #page=N every time pdfViewPage changes
+  const isPdfDoc = Boolean(doc?.originalFileName.toLowerCase().endsWith('.pdf'));
+
+  // Load original source blob once per document: PDF embeds at #page=N, TXT/MD renders cleanly as readable text
   useEffect(() => {
     if (!doc || splitMode !== 'pdf') return;
-
-    if (!doc.originalFileName.toLowerCase().endsWith('.pdf')) {
-      setPdfError('Original embedded preview is only available for PDF files.');
-      setPdfIframeSrc(null);
-      return;
-    }
 
     let cancelled = false;
     let createdObjectUrl: string | null = null;
 
-    const openAtPage = (blob: Blob) => {
-      createdObjectUrl = URL.createObjectURL(blob);
-      const targetPage = Math.max(1, pdfViewPage);
-      setPdfIframeSrc(`${createdObjectUrl}#page=${targetPage}&view=FitH`);
-      setPdfRenderNonce((n) => n + 1);
-      setPdfError(null);
+    const renderBlob = async (blob: Blob) => {
+      if (isPdfDoc) {
+        createdObjectUrl = URL.createObjectURL(blob);
+        const targetPage = Math.max(1, pdfViewPage);
+        setPdfIframeSrc(`${createdObjectUrl}#page=${targetPage}&view=FitH`);
+        setPlainSourceText(null);
+        setPdfRenderNonce((n) => n + 1);
+        setPdfError(null);
+      } else {
+        const text = await blob.text();
+        if (cancelled) return;
+        setPdfIframeSrc(null);
+        setPlainSourceText(text);
+        setPdfError(null);
+      }
     };
 
     if (pdfBlobRef.current && pdfBlobRef.current.docId === doc.id) {
-      openAtPage(pdfBlobRef.current.blob);
+      void renderBlob(pdfBlobRef.current.blob);
     } else {
       setPdfLoading(true);
       setPdfError(null);
       api
         .fetchDocumentBlob(doc.id)
-        .then((blob) => {
+        .then(async (blob) => {
           if (cancelled) return;
           pdfBlobRef.current = { docId: doc.id, blob };
-          openAtPage(blob);
+          await renderBlob(blob);
         })
         .catch((err) => {
           if (!cancelled) {
-            setPdfError(err instanceof Error ? err.message : 'Failed to load original PDF');
+            setPdfError(err instanceof Error ? err.message : 'Failed to load original source file');
           }
         })
         .finally(() => {
@@ -258,7 +292,7 @@ export function ReaderView({
       cancelled = true;
       if (createdObjectUrl) URL.revokeObjectURL(createdObjectUrl);
     };
-  }, [doc?.id, doc?.originalFileName, splitMode, pdfViewPage]);
+  }, [doc?.id, doc?.originalFileName, isPdfDoc, splitMode, pdfViewPage]);
 
   useEffect(() => {
     const onMove = (e: MouseEvent) => {
@@ -312,18 +346,20 @@ export function ReaderView({
     return map;
   }, [docNotes]);
 
-  const noteCountByChunk = useMemo(() => {
-    const map = new Map<string, number>();
+  const notesByChunk = useMemo(() => {
+    const map = new Map<string, StudyNoteDto[]>();
     for (const n of docNotes) {
       if (n.sourceType !== 'Highlight' && n.chunkId) {
-        map.set(n.chunkId, (map.get(n.chunkId) ?? 0) + 1);
+        const list = map.get(n.chunkId) ?? [];
+        list.push(n);
+        map.set(n.chunkId, list);
       }
     }
     return map;
   }, [docNotes]);
 
   const highlightedChunkIds = useMemo(() => new Set(highlightsByChunk.keys()), [highlightsByChunk]);
-  const notedChunkIds = useMemo(() => new Set(noteCountByChunk.keys()), [noteCountByChunk]);
+  const notedChunkIds = useMemo(() => new Set(notesByChunk.keys()), [notesByChunk]);
 
   const recalledChunkIds = useMemo(() => {
     const set = new Set<string>();
@@ -395,10 +431,11 @@ export function ReaderView({
       setManualTitle(`1-Line Summary · Page ${chunk.pageNumber}`);
       setManualBody('');
     } else {
+      const sectionLabel = chunk.heading || extractFirstSentence(chunk.content, 52) || `Page ${chunk.pageNumber}`;
       setManualTitle(
         prefillQuote
           ? `${prefillQuote.slice(0, 48)} (p.${chunk.pageNumber})`
-          : `${chunk.heading || `Page ${chunk.pageNumber}`} — Note`
+          : sectionLabel
       );
       setManualBody(
         prefillQuote
@@ -416,7 +453,7 @@ export function ReaderView({
     end?: number
   ) => {
     setFloatingSel(null);
-    const quoteText = selectedQuote?.trim() || chunk.content.slice(0, 180).trim();
+    const quoteText = selectedQuote?.trim() || extractFirstSentence(chunk.content, 220);
     const offsets = resolveHighlightOffsets(chunk.content, quoteText, start, end);
 
     const existingCount = (highlightsByChunk.get(chunk.id) ?? []).length;
@@ -425,7 +462,7 @@ export function ReaderView({
       chunk,
       title: selectedQuote
         ? `Highlight: ${selectedQuote.slice(0, 48)}`
-        : `Highlight · ${chunk.heading || `Page ${chunk.pageNumber}`}`,
+        : `Highlight · ${chunk.heading || `Passage #${chunk.chunkIndex}`}`,
       contentMarkdown: `> ${quoteText}`,
       sourcePageNumber: chunk.pageNumber,
       language: /[\u0600-\u06FF]/.test(quoteText) ? 'ar' : 'en',
@@ -516,15 +553,15 @@ export function ReaderView({
         </div>
         <h2 className="font-editorial text-2xl font-medium">No lecture open yet</h2>
         <p className="text-xs mt-2 max-w-md leading-relaxed" style={{ color: 'var(--ink-secondary)' }}>
-          Import a PDF lecture or pick one from the sidebar to read, highlight inline, build your own
-          glossary & margin notes, and view the original PDF side by side.
+          Import a lecture file (PDF, TXT, or Markdown) or pick one from the sidebar to read,
+          highlight inline, build your own glossary &amp; margin notes, and check the original source side by side.
         </p>
         <button
           type="button"
           onClick={onTriggerUpload}
           className="btn-iris mt-5 px-5 py-2 text-xs uppercase cursor-pointer"
         >
-          Import Lecture PDF
+          Import Lecture
         </button>
       </div>
     );
@@ -630,12 +667,12 @@ export function ReaderView({
         </div>
       )}
 
-      {/* Zen Mode Floating Exit */}
+      {/* Zen Mode Floating Exit (bottom-right so it never blocks Split Notes header buttons) */}
       {zenMode && (
         <button
           type="button"
           onClick={onToggleZen}
-          className="fixed top-4 right-5 z-40 inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-medium shadow-md cursor-pointer"
+          className="fixed bottom-5 right-5 z-40 inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-medium shadow-md cursor-pointer"
           style={{
             backgroundColor: 'var(--bg-surface)',
             borderColor: 'var(--border-strong)',
@@ -677,8 +714,14 @@ export function ReaderView({
             <div className="flex items-center gap-2 min-w-0">
               <button
                 type="button"
-                onClick={() => setOutlineOpen((v) => !v)}
-                className="inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-medium cursor-pointer transition"
+                onClick={() => {
+                  const next = !outlineOpen;
+                  setOutlineOpen(next);
+                  if (next && splitMode !== 'none' && window.innerWidth < 1536) {
+                    onChangeSplitMode('none');
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-medium cursor-pointer transition whitespace-nowrap shrink-0"
                 style={
                   outlineOpen
                     ? {
@@ -697,36 +740,38 @@ export function ReaderView({
                 <span>Outline</span>
               </button>
 
-              <select
-                value={selectedPageFilter === 'all' ? 'all' : String(selectedPageFilter)}
-                onChange={(e) =>
-                  setSelectedPageFilter(e.target.value === 'all' ? 'all' : Number(e.target.value))
-                }
-                className="rounded-xl border px-2.5 py-1.5 text-[11px] font-mono-tech focus:outline-none cursor-pointer"
-                style={{
-                  backgroundColor: 'var(--bg-surface)',
-                  borderColor: 'var(--border-subtle)',
-                  color: 'var(--ink-secondary)',
-                }}
-              >
-                <option value="all">All pages ({availablePages.length})</option>
-                {availablePages.map((p) => (
-                  <option key={p} value={p}>
-                    Page {p}
-                  </option>
-                ))}
-              </select>
+              {availablePages.length > 1 && (
+                <select
+                  value={selectedPageFilter === 'all' ? 'all' : String(selectedPageFilter)}
+                  onChange={(e) =>
+                    setSelectedPageFilter(e.target.value === 'all' ? 'all' : Number(e.target.value))
+                  }
+                  className="rounded-xl border px-2.5 py-1.5 text-[11px] font-mono-tech focus:outline-none cursor-pointer whitespace-nowrap shrink-0"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: 'var(--border-subtle)',
+                    color: 'var(--ink-secondary)',
+                  }}
+                >
+                  <option value="all">All pages ({availablePages.length})</option>
+                  {availablePages.map((p) => (
+                    <option key={p} value={p}>
+                      Page {p}
+                    </option>
+                  ))}
+                </select>
+              )}
 
-              <span className="text-[11px] truncate hidden md:inline" dir="auto" style={{ color: 'var(--ink-muted)' }}>
-                {doc.title} · {doc.chunks.length} passages
+              <span className="text-[11px] truncate hidden lg:inline" dir="auto" style={{ color: 'var(--ink-muted)' }}>
+                {doc.chunks.length} passage{doc.chunks.length === 1 ? '' : 's'}
               </span>
             </div>
 
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
                 onClick={() => onChangeSplitMode(splitMode === 'notes' ? 'none' : 'notes')}
-                className="inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-medium cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-medium cursor-pointer whitespace-nowrap"
                 style={
                   splitMode === 'notes'
                     ? {
@@ -752,7 +797,7 @@ export function ReaderView({
                     ? onChangeSplitMode('none')
                     : onOpenPdfAtPage(currentContextPage)
                 }
-                className="inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-medium cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-medium cursor-pointer whitespace-nowrap"
                 style={
                   splitMode === 'pdf'
                     ? {
@@ -768,7 +813,7 @@ export function ReaderView({
                 }
               >
                 <FileSearch className="h-3.5 w-3.5" />
-                <span>Original PDF</span>
+                <span>{isPdfDoc ? 'Original PDF' : 'Original Source'}</span>
               </button>
 
               <button
@@ -797,12 +842,44 @@ export function ReaderView({
         ) : (
           <div className="flex-1 overflow-y-auto px-6 sm:px-10 py-8">
             <div className="max-w-3xl mx-auto space-y-6">
+              {/* Dismissible Return Plan / Open Question Context Strip when arriving from Home Dashboard */}
+              {returnContextBanner && (
+                <div
+                  className="rounded-2xl border px-4 py-3 flex items-start justify-between gap-3"
+                  style={{
+                    backgroundColor: 'var(--warm-soft)',
+                    borderColor: 'var(--warm-border)',
+                  }}
+                >
+                  <div className="text-xs space-y-0.5 min-w-0">
+                    <div className="font-semibold" style={{ color: 'var(--warm)' }}>
+                      {returnContextBanner.label}
+                    </div>
+                    {returnContextBanner.detail && (
+                      <div dir="auto" style={{ color: 'var(--ink-primary)' }}>
+                        {returnContextBanner.detail}
+                      </div>
+                    )}
+                  </div>
+                  {onDismissReturnBanner && (
+                    <button
+                      type="button"
+                      onClick={onDismissReturnBanner}
+                      className="p-1 rounded-md cursor-pointer shrink-0"
+                      style={{ color: 'var(--ink-muted)' }}
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+              )}
+
               {/* Lecture Title & Glossary Ribbon */}
               <header className="space-y-3 pb-4 border-b" style={{ borderColor: 'var(--border-subtle)' }}>
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <span className="eyebrow-spark">Study Reader</span>
                   <span className="font-mono-tech text-[11px]" style={{ color: 'var(--ink-muted)' }}>
-                    {doc.pageCount} pages · {docNotes.length} notes · {highlightedChunkIds.size} highlighted
+                    {doc.pageCount} page{doc.pageCount === 1 ? '' : 's'} · {docNotes.filter((n) => n.sourceType !== 'Highlight').length} note{docNotes.filter((n) => n.sourceType !== 'Highlight').length === 1 ? '' : 's'} · {highlightedChunkIds.size} highlighted
                   </span>
                 </div>
                 <h1 className="font-editorial text-3xl sm:text-4xl" dir="auto">
@@ -859,7 +936,7 @@ export function ReaderView({
                             }}
                           >
                             <BookOpen className="h-2.5 w-2.5" />
-                            Page {chunk.pageNumber} · Open PDF
+                            Page {chunk.pageNumber} · {isPdfDoc ? 'Open PDF' : 'Original Source'}
                           </button>
                           <div className="h-px flex-1" style={{ backgroundColor: 'var(--border-subtle)' }} />
                         </div>
@@ -870,7 +947,7 @@ export function ReaderView({
                         isSelected={selectedChunkId === chunk.id}
                         isCitationHighlighted={highlightedChunkId === chunk.id}
                         chunkHighlights={highlightsByChunk.get(chunk.id) ?? []}
-                        noteCount={noteCountByChunk.get(chunk.id) ?? 0}
+                        chunkNotes={notesByChunk.get(chunk.id) ?? []}
                         isRecalled={recalledChunkIds.has(chunk.id)}
                         canUseAiExplain={canUseAiExplain}
                         canUseClassmateProbe={canUseClassmateProbe}
@@ -888,6 +965,19 @@ export function ReaderView({
                           setFocusedSplitNoteId(noteId);
                           setNotesFilter('highlights');
                           onChangeSplitMode('notes');
+                        }}
+                        onOpenNoteInSplit={(noteId) => {
+                          setFocusedSplitNoteId(noteId);
+                          setNotesFilter('all');
+                          onChangeSplitMode('notes');
+                        }}
+                        onToggleNoteFlashcard={async (note) => {
+                          const nextVal = !note.inReviewQueue;
+                          await onUpdateNote(note.id, note.title, note.contentMarkdown, note.version, {
+                            tags: note.tags,
+                            inReviewQueue: nextVal,
+                          });
+                          onNotify(nextVal ? 'Added to Flashcards queue' : 'Removed from Flashcards queue');
                         }}
                         setRef={(el) => {
                           chunkRefs.current[chunk.id] = el;
@@ -1023,6 +1113,99 @@ export function ReaderView({
                   );
                 })}
               </div>
+
+              {/* Organic End-of-Lecture Bridge: invites the natural next step based on what you actually did */}
+              {!zenMode && visibleChunks.length > 0 && (
+                <section
+                  className="mt-8 rounded-3xl border p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: 'var(--border-subtle)',
+                  }}
+                >
+                  <div className="space-y-1">
+                    <div className="eyebrow-spark">
+                      {hasActiveGuidedSession
+                        ? 'Ready to close this focus block?'
+                        : notedChunkIds.size > 0 || highlightedChunkIds.size > 0
+                          ? 'Lock in what you marked'
+                          : 'Finished reading?'}
+                    </div>
+                    <h3 className="font-editorial text-2xl">
+                      {hasActiveGuidedSession
+                        ? 'Wrap up & test what stuck'
+                        : notedChunkIds.size > 0 || highlightedChunkIds.size > 0
+                          ? `Try closed-book recall on the ${new Set([...notedChunkIds, ...highlightedChunkIds]).size} passage${new Set([...notedChunkIds, ...highlightedChunkIds]).size === 1 ? '' : 's'} you touched`
+                          : 'Turn passive reading into active recall'}
+                    </h3>
+                    <p className="text-xs" style={{ color: 'var(--ink-secondary)' }}>
+                      {hasActiveGuidedSession
+                        ? 'Hide the text, write a quick summary from memory, and pick when to return.'
+                        : 'Testing yourself right after reading builds far stronger retention than rereading.'}
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {hasActiveGuidedSession && onOpenWrapUp ? (
+                      <button
+                        type="button"
+                        onClick={onOpenWrapUp}
+                        className="btn-iris inline-flex items-center gap-1.5 px-5 py-2.5 text-xs uppercase cursor-pointer"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        <span>Wrap Up Session</span>
+                      </button>
+                    ) : onStartRecallFromReader ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const touched = Array.from(new Set([...notedChunkIds, ...highlightedChunkIds]));
+                          onStartRecallFromReader(
+                            touched.length > 0 ? touched : doc.chunks.slice(0, 4).map((c) => c.id)
+                          );
+                        }}
+                        className="btn-iris inline-flex items-center gap-1.5 px-5 py-2.5 text-xs uppercase cursor-pointer"
+                      >
+                        <Brain className="h-3.5 w-3.5" />
+                        <span>Active Recall</span>
+                        <ArrowRight className="h-3.5 w-3.5" />
+                      </button>
+                    ) : null}
+
+                    {dueFlashcardsCount > 0 && onOpenFlashcardsFromReader && (
+                      <button
+                        type="button"
+                        onClick={onOpenFlashcardsFromReader}
+                        className="inline-flex items-center gap-1.5 rounded-full border px-4 py-2 text-xs font-medium cursor-pointer"
+                        style={{
+                          backgroundColor: 'var(--sage-soft)',
+                          borderColor: 'var(--sage-border)',
+                          color: 'var(--sage)',
+                        }}
+                      >
+                        <Layers className="h-3.5 w-3.5" />
+                        <span>{dueFlashcardsCount} due card{dueFlashcardsCount === 1 ? '' : 's'}</span>
+                      </button>
+                    )}
+
+                    {onOpenMindMapFromReader && (
+                      <button
+                        type="button"
+                        onClick={onOpenMindMapFromReader}
+                        className="inline-flex items-center gap-1.5 rounded-full border px-3.5 py-2 text-xs cursor-pointer"
+                        style={{
+                          backgroundColor: 'var(--bg-canvas)',
+                          borderColor: 'var(--border-subtle)',
+                          color: 'var(--ink-secondary)',
+                        }}
+                      >
+                        <GitBranch className="h-3.5 w-3.5" />
+                        <span>Concept Map</span>
+                      </button>
+                    )}
+                  </div>
+                </section>
+              )}
             </div>
           </div>
         )}
@@ -1060,7 +1243,7 @@ export function ReaderView({
                   style={{ borderColor: 'var(--border-subtle)' }}
                 >
                   <span className="font-mono-tech text-[11px]" style={{ color: 'var(--ink-secondary)' }}>
-                    Original PDF · Page {pdfViewPage}
+                    {isPdfDoc ? `Original PDF · Page ${pdfViewPage}` : `Original Source · ${doc.originalFileName}`}
                   </span>
                   <button
                     type="button"
@@ -1075,7 +1258,7 @@ export function ReaderView({
                 {pdfLoading ? (
                   <div className="flex-1 flex items-center justify-center gap-2 text-xs" style={{ color: 'var(--ink-muted)' }}>
                     <Loader2 className="h-4 w-4 animate-spin" style={{ color: 'var(--accent)' }} />
-                    Loading private PDF...
+                    Loading original source...
                   </div>
                 ) : pdfError ? (
                   <div className="p-6 text-xs" style={{ color: 'var(--danger)' }}>
@@ -1088,6 +1271,16 @@ export function ReaderView({
                     title={`Original PDF Page ${pdfViewPage}`}
                     className="flex-1 w-full border-0 bg-white"
                   />
+                ) : plainSourceText !== null ? (
+                  <div className="flex-1 overflow-y-auto p-5">
+                    <pre
+                      dir="auto"
+                      className="text-xs leading-relaxed whitespace-pre-wrap font-sans"
+                      style={{ color: 'var(--ink-primary)' }}
+                    >
+                      {plainSourceText}
+                    </pre>
+                  </div>
                 ) : null}
               </div>
             ) : (

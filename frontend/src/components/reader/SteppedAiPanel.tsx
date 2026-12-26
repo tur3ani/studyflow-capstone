@@ -19,6 +19,26 @@ import type {
   ExplainMode,
   HelpLevel,
 } from '../../types/models';
+import { parseSafeMarkdownBlocks, type InlineSpan } from '../../utils/markdownPreview';
+
+function renderSafeInline(spans: InlineSpan[]) {
+  return spans.map((sp, i) => {
+    if (sp.kind === 'bold') return <strong key={i}>{sp.text}</strong>;
+    if (sp.kind === 'italic') return <em key={i}>{sp.text}</em>;
+    if (sp.kind === 'code') {
+      return (
+        <code
+          key={i}
+          className="font-mono-tech text-[11px] px-1 py-0.5 rounded"
+          style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--accent)' }}
+        >
+          {sp.text}
+        </code>
+      );
+    }
+    return <span key={i}>{sp.text}</span>;
+  });
+}
 
 interface SteppedAiPanelProps {
   chunk: DocumentChunkDto;
@@ -42,6 +62,7 @@ interface SteppedAiPanelProps {
     sourcePageNumber: number;
     language: string;
     sourceType: string;
+    inReviewQueue?: boolean;
   }) => Promise<void>;
   onJumpToReference: (chunkId: string, pageNumber: number) => void;
   onGlossaryTermsDiscovered: (terms: string[], chunk: DocumentChunkDto) => void;
@@ -104,6 +125,7 @@ export function SteppedAiPanel({
   const [showSaveForm, setShowSaveForm] = useState(false);
   const [noteTitle, setNoteTitle] = useState('');
   const [noteBody, setNoteBody] = useState('');
+  const [addToFlashcards, setAddToFlashcards] = useState(false);
   const [savingNote, setSavingNote] = useState(false);
   const [noteSaved, setNoteSaved] = useState(false);
 
@@ -203,17 +225,20 @@ export function SteppedAiPanel({
     }
   };
 
-  const handleKeepInNotes = async () => {
-    if (!noteTitle.trim() || !noteBody.trim()) return;
+  const handleKeepInNotes = async (bodyOverride?: string) => {
+    const finalBody = (bodyOverride ?? noteBody).trim();
+    const finalTitle = (noteTitle.trim() || `${chunk.heading || `Page ${chunk.pageNumber}`} — Takeaway`).trim();
+    if (!finalTitle || !finalBody) return;
     setSavingNote(true);
     try {
       await onSaveNote({
         chunk,
-        title: noteTitle.trim(),
-        contentMarkdown: noteBody,
+        title: finalTitle,
+        contentMarkdown: finalBody,
         sourcePageNumber: chunk.pageNumber,
         language: lang,
-        sourceType: 'AiExplanationEdited',
+        sourceType: bodyOverride ? 'Manual' : 'AiExplanationEdited',
+        inReviewQueue: addToFlashcards,
       });
       setNoteSaved(true);
       setShowSaveForm(false);
@@ -511,7 +536,7 @@ export function SteppedAiPanel({
                           }
                     }
                   >
-                    {sc === 'paragraph' ? 'This passage' : 'Whole lecture (RAG)'}
+                    {sc === 'paragraph' ? 'This passage' : 'Search whole lecture'}
                   </button>
                 ))}
               </div>
@@ -562,7 +587,7 @@ export function SteppedAiPanel({
                     onClick={() => handleRequestFull(fullMode, lang, 'lecture')}
                     className="btn-iris px-3.5 py-1.5 text-[11px] cursor-pointer"
                   >
-                    Ask RAG
+                    Ask lecture
                   </button>
                 </div>
               )}
@@ -660,17 +685,46 @@ export function SteppedAiPanel({
                     : 'AI Draft (Not saved to notes)'}
             </span>
             <span className="font-mono-tech">
-              {result.providerMode} · p.{result.sourcePageNumber}
+              Source · p.{result.sourcePageNumber}
             </span>
           </div>
 
-          <p
+          <div
             dir={result.targetLanguage === 'ar' ? 'rtl' : 'ltr'}
-            className="text-xs leading-relaxed whitespace-pre-wrap"
+            className="text-xs leading-relaxed space-y-2"
             style={{ color: 'var(--ink-primary)' }}
           >
-            {result.explanation}
-          </p>
+            {parseSafeMarkdownBlocks(result.explanation).map((block, idx) => {
+              if (block.kind === 'heading') {
+                return (
+                  <div key={idx} className="font-semibold text-xs pt-0.5">
+                    {renderSafeInline(block.spans)}
+                  </div>
+                );
+              }
+              if (block.kind === 'list') {
+                return (
+                  <ul key={idx} className="list-disc pl-4 space-y-1">
+                    {block.items.map((item, j) => (
+                      <li key={j}>{renderSafeInline(item)}</li>
+                    ))}
+                  </ul>
+                );
+              }
+              if (block.kind === 'blockquote') {
+                return (
+                  <blockquote
+                    key={idx}
+                    className="border-l-2 pl-2.5 italic"
+                    style={{ borderColor: 'var(--accent)', color: 'var(--ink-secondary)' }}
+                  >
+                    {renderSafeInline(block.spans)}
+                  </blockquote>
+                );
+              }
+              return <p key={idx}>{renderSafeInline(block.spans)}</p>;
+            })}
+          </div>
 
           {/* Grounded Lecture RAG References */}
           {result.references && result.references.length > 0 && (
@@ -740,17 +794,20 @@ export function SteppedAiPanel({
                   </button>
                 )}
 
-                {revisedDraft.trim().length > 0 && (
+                {revisedDraft.trim().length > 0 && !noteSaved && (
                   <button
                     type="button"
-                    onClick={() => {
-                      setNoteBody(revisedDraft.trim());
-                      setShowSaveForm(true);
+                    disabled={savingNote}
+                    onClick={() => void handleKeepInNotes(revisedDraft.trim())}
+                    className="inline-flex items-center gap-1 rounded-full border px-3 py-1 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+                    style={{
+                      backgroundColor: 'var(--accent-soft)',
+                      borderColor: 'var(--accent-border)',
+                      color: 'var(--accent)',
                     }}
-                    className="text-[11px] underline cursor-pointer"
-                    style={{ color: 'var(--accent)' }}
                   >
-                    Keep my revised words in Notes
+                    <Save className="h-3 w-3" />
+                    <span>{savingNote ? 'Saving...' : 'Save my words to Notes'}</span>
                   </button>
                 )}
               </div>
@@ -767,7 +824,12 @@ export function SteppedAiPanel({
             ) : (
               <button
                 type="button"
-                onClick={() => setShowSaveForm((v) => !v)}
+                onClick={() => {
+                  if (!showSaveForm && revisedDraft.trim().length > 0) {
+                    setNoteBody(revisedDraft.trim());
+                  }
+                  setShowSaveForm((v) => !v);
+                }}
                 className="inline-flex items-center gap-1.5 text-xs font-medium cursor-pointer"
                 style={{ color: 'var(--accent)' }}
               >
@@ -803,14 +865,24 @@ export function SteppedAiPanel({
                   color: 'var(--ink-primary)',
                 }}
               />
-              <button
-                type="button"
-                disabled={savingNote}
-                onClick={() => void handleKeepInNotes()}
-                className="btn-iris px-4 py-1.5 text-[11px] cursor-pointer disabled:opacity-50"
-              >
-                {savingNote ? 'Saving...' : 'Keep in Notes'}
-              </button>
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <label className="flex items-center gap-1.5 text-[11px] cursor-pointer" style={{ color: 'var(--ink-secondary)' }}>
+                  <input
+                    type="checkbox"
+                    checked={addToFlashcards}
+                    onChange={(e) => setAddToFlashcards(e.target.checked)}
+                  />
+                  Also add to Flashcards
+                </label>
+                <button
+                  type="button"
+                  disabled={savingNote}
+                  onClick={() => void handleKeepInNotes()}
+                  className="btn-iris px-4 py-1.5 text-[11px] cursor-pointer disabled:opacity-50"
+                >
+                  {savingNote ? 'Saving...' : 'Keep in Notes'}
+                </button>
+              </div>
             </div>
           )}
         </div>

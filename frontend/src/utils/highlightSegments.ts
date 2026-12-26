@@ -27,6 +27,27 @@ function normalizeColor(color?: string | null): HighlightColorKey {
   }
 }
 
+export function extractFirstSentence(content: string, maxLength = 220): string {
+  const trimmed = content.trim();
+  if (!trimmed) return '';
+
+  const limit = Math.min(trimmed.length, maxLength);
+  for (let i = 15; i < limit; i++) {
+    const ch = trimmed[i];
+    if (ch === '.' || ch === '!' || ch === '?' || ch === '؟' || ch === '\n') {
+      return trimmed.slice(0, i + 1).trim();
+    }
+  }
+
+  if (trimmed.length <= maxLength) {
+    return trimmed;
+  }
+
+  const lastSpace = trimmed.lastIndexOf(' ', maxLength);
+  const cut = lastSpace > 20 ? lastSpace : maxLength;
+  return trimmed.slice(0, cut).trim();
+}
+
 export function resolveHighlightOffsets(
   content: string,
   quote: string,

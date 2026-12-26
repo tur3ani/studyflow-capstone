@@ -337,7 +337,7 @@ export function Sidebar({
                 color: 'var(--accent)',
               }}
             >
-              Drop PDF here to import
+              Drop a lecture file here to import
             </div>
           )}
 
@@ -353,9 +353,9 @@ export function Sidebar({
               }}
             >
               <FileText className="h-5 w-5 mx-auto mb-2" style={{ color: 'var(--ink-muted)' }} />
-              <div className="text-xs font-medium">Drop a lecture PDF</div>
+              <div className="text-xs font-medium">Drop a lecture (PDF, TXT, MD)</div>
               <p className="text-[11px] mt-1" style={{ color: 'var(--ink-muted)' }}>
-                Splits into page-linked chunks automatically
+                Splits into page-linked passages automatically
               </p>
             </button>
           ) : (
@@ -383,7 +383,7 @@ export function Sidebar({
                       <div className="text-[10px] mt-0.5 flex items-center gap-1.5" style={{ color: 'var(--ink-muted)' }}>
                         <span>{doc.pageCount}p</span>
                         <span>·</span>
-                        <span>{doc.chunkCount} chunks</span>
+                        <span>{doc.chunkCount} passage{doc.chunkCount === 1 ? '' : 's'}</span>
                         {doc.status === 'Failed' && (
                           <span style={{ color: 'var(--danger)' }}>· Failed</span>
                         )}

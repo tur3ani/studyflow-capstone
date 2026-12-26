@@ -22,7 +22,7 @@ export const DEFAULT_STUDY_PROFILES: StudyProfilePreset[] = [
   {
     id: 'pure',
     name: 'Pure Study',
-    tagline: 'Frictionless non-AI pipeline — highlights, manual notes, glossary, recall & flashcards',
+    tagline: 'Distraction-free reading, highlights, notes, glossary, active recall & flashcards — zero AI',
     explanations: false,
     quizDrafts: false,
     recallHints: false,
@@ -31,7 +31,7 @@ export const DEFAULT_STUDY_PROFILES: StudyProfilePreset[] = [
   {
     id: 'balanced',
     name: 'Guided Companion',
-    tagline: 'Frictionless reader first, with stepped AI nudges & explanations only when asked',
+    tagline: 'Open straight into your lecture, with stepped AI hints & explanations only when you ask',
     explanations: true,
     quizDrafts: false,
     recallHints: true,
@@ -40,7 +40,7 @@ export const DEFAULT_STUDY_PROFILES: StudyProfilePreset[] = [
   {
     id: 'full',
     name: 'Full AI Assist',
-    tagline: 'Session-guided Limitless flow — warm-up, reading question, classmate probe, stuck helper & wrap-up',
+    tagline: 'Structured focus sessions — optional reading question, stuck helper, classmate probe & wrap-up',
     explanations: true,
     quizDrafts: true,
     recallHints: true,

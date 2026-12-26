@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
+  ArrowRight,
+  BookOpen,
   Brain,
   CheckCircle2,
   ExternalLink,
@@ -33,6 +35,7 @@ interface TechniquesViewProps {
   notes: StudyNoteDto[];
   sessions: StudySessionDto[];
   initialTechnique?: TechniqueKind;
+  preselectedRecallChunkIds?: string[];
   onCreateSession: (goal: string, selectedChunkIds: string[]) => Promise<StudySessionDto>;
   onSaveRecall: (sessionId: string, recallText: string) => Promise<StudySessionDto>;
   onSaveTurningPoint: (payload: {
@@ -58,6 +61,7 @@ export function TechniquesView({
   notes,
   sessions,
   initialTechnique,
+  preselectedRecallChunkIds,
   onCreateSession,
   onSaveRecall,
   onSaveTurningPoint,
@@ -81,6 +85,14 @@ export function TechniquesView({
   const [generatingQuiz, setGeneratingQuiz] = useState(false);
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [submittingId, setSubmittingId] = useState<string | null>(null);
+  const [expandedSourceQIds, setExpandedSourceQIds] = useState<Set<string>>(() => new Set());
+  const [localRecallChunkIds, setLocalRecallChunkIds] = useState<string[]>(preselectedRecallChunkIds ?? []);
+
+  useEffect(() => {
+    if (preselectedRecallChunkIds && preselectedRecallChunkIds.length > 0) {
+      setLocalRecallChunkIds(preselectedRecallChunkIds);
+    }
+  }, [preselectedRecallChunkIds]);
 
   // Manual Quiz Composer
   const [showQuizBuilder, setShowQuizBuilder] = useState(false);
@@ -106,6 +118,7 @@ export function TechniquesView({
   const [selectedConfidence, setSelectedConfidence] = useState<ConfidenceLevel | null>(null);
   const [showHookHint, setShowHookHint] = useState(false);
   const [missedCardForHook, setMissedCardForHook] = useState<StudyNoteDto | null>(null);
+  const [retryCardIds, setRetryCardIds] = useState<Set<string>>(() => new Set());
   const [hookDraft, setHookDraft] = useState('');
   const [submittingReview, setSubmittingReview] = useState(false);
   const [showCardBuilder, setShowCardBuilder] = useState(false);
@@ -292,6 +305,11 @@ export function TechniquesView({
       } else {
         setMissedCardForHook(null);
         setDueCards((prev) => prev.filter((c) => c.id !== card.id));
+        setRetryCardIds((prev) => {
+          const next = new Set(prev);
+          next.delete(card.id);
+          return next;
+        });
         setCardIndex(0);
         setSelectedConfidence(null);
         setShowHookHint(false);
@@ -301,8 +319,13 @@ export function TechniquesView({
     }
   };
 
-  const advanceAfterMissedCard = (cardId: string) => {
-    setDueCards((prev) => prev.filter((c) => c.id !== cardId));
+  // Re-queue missed card at the end of the current round so the student actually retries it with their new Memory Hook
+  const requeueMissedCard = (updatedCard: StudyNoteDto) => {
+    setDueCards((prev) => {
+      const others = prev.filter((c) => c.id !== updatedCard.id);
+      return [...others, updatedCard];
+    });
+    setRetryCardIds((prev) => new Set(prev).add(updatedCard.id));
     setMissedCardForHook(null);
     setHookDraft('');
     setCardIndex(0);
@@ -312,7 +335,7 @@ export function TechniquesView({
 
   const handleSkipMemoryHook = () => {
     if (!missedCardForHook) return;
-    advanceAfterMissedCard(missedCardForHook.id);
+    requeueMissedCard(missedCardForHook);
   };
 
   const handleSaveMemoryHookAndContinue = async () => {
@@ -321,7 +344,7 @@ export function TechniquesView({
     const existingHook = (missedCardForHook.memoryHook ?? '').trim();
 
     if (trimmedHook === existingHook) {
-      advanceAfterMissedCard(missedCardForHook.id);
+      requeueMissedCard(missedCardForHook);
       return;
     }
 
@@ -336,7 +359,7 @@ export function TechniquesView({
         memoryHook: trimmedHook,
       });
       onReviewCompleted(updated);
-      advanceAfterMissedCard(missedCardForHook.id);
+      requeueMissedCard(updated);
     } finally {
       setSubmittingReview(false);
     }
@@ -392,6 +415,17 @@ export function TechniquesView({
                 style={{ color: active ? 'var(--accent)' : 'var(--ink-muted)' }}
               />
               <span>{t.label}</span>
+              {t.id === 'flashcards' && dueCards.length > 0 && (
+                <span
+                  className="font-mono-tech text-[10px] px-1.5 py-0.5 rounded-full leading-none"
+                  style={{
+                    backgroundColor: 'var(--sage-soft)',
+                    color: 'var(--sage)',
+                  }}
+                >
+                  {dueCards.length}
+                </span>
+              )}
             </button>
           );
         })}
@@ -403,9 +437,13 @@ export function TechniquesView({
           projectId={projectId}
           document={doc}
           sessions={sessions}
+          preselectedChunkIds={localRecallChunkIds}
           onCreateSession={onCreateSession}
           onSaveRecall={onSaveRecall}
           onSaveTurningPoint={onSaveTurningPoint}
+          onSaveManualFlashcard={onSaveManualFlashcard}
+          onOpenFlashcards={() => setActiveTechnique('flashcards')}
+          onOpenQuizzes={() => setActiveTechnique('quizzes')}
           onJumpToChunkInReader={(chunkId) => onJumpToChunkInReader(chunkId)}
         />
       )}
@@ -742,14 +780,49 @@ export function TechniquesView({
 
                           {attempt?.feedbackText && (
                             <div
-                              className="rounded-2xl border p-3.5 text-xs leading-relaxed"
+                              className="rounded-2xl border p-3.5 text-xs leading-relaxed space-y-2"
                               style={{
                                 backgroundColor: attempt.isCorrect ? 'var(--sage-soft)' : 'var(--warm-soft)',
                                 borderColor: attempt.isCorrect ? 'var(--sage-border)' : 'var(--warm-border)',
                                 color: 'var(--ink-primary)',
                               }}
                             >
-                              {attempt.feedbackText}
+                              <div>{attempt.feedbackText}</div>
+                              {doc.chunks.find((c) => c.id === q.chunkId) && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setExpandedSourceQIds((prev) => {
+                                      const next = new Set(prev);
+                                      if (next.has(q.id)) next.delete(q.id);
+                                      else next.add(q.id);
+                                      return next;
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1 text-[11px] font-medium underline cursor-pointer"
+                                  style={{ color: 'var(--accent)' }}
+                                >
+                                  <BookOpen className="h-3 w-3" />
+                                  <span>
+                                    {expandedSourceQIds.has(q.id)
+                                      ? 'Hide source passage'
+                                      : `Compare with Page ${q.pageNumber} passage inline`}
+                                  </span>
+                                </button>
+                              )}
+                              {expandedSourceQIds.has(q.id) && (
+                                <p
+                                  dir="auto"
+                                  className="rounded-xl border p-3 text-xs leading-relaxed whitespace-pre-wrap"
+                                  style={{
+                                    backgroundColor: 'var(--bg-canvas)',
+                                    borderColor: 'var(--border-subtle)',
+                                    color: 'var(--ink-secondary)',
+                                  }}
+                                >
+                                  {doc.chunks.find((c) => c.id === q.chunkId)?.content}
+                                </p>
+                              )}
                             </div>
                           )}
                         </div>
@@ -794,17 +867,17 @@ export function TechniquesView({
                     </div>
                   </div>
 
-                  <div className="grid md:grid-cols-2 gap-6">
+                  <div className={`grid gap-5 ${mindMapGroups.length > 1 ? 'grid-cols-1 xl:grid-cols-2' : 'grid-cols-1'}`}>
                     {mindMapGroups.map(([pageNumber, chunks]) => (
                       <div
                         key={pageNumber}
-                        className="rounded-3xl border p-5 space-y-3"
+                        className="rounded-3xl border p-5 space-y-3 min-w-0"
                         style={{
                           backgroundColor: 'var(--bg-surface)',
                           borderColor: 'var(--border-subtle)',
                         }}
                       >
-                        <div className="flex items-center justify-between">
+                        <div className="flex items-center justify-between gap-2">
                           <span
                             className="font-mono-tech text-[11px] font-semibold px-2.5 py-0.5 rounded-full"
                             style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
@@ -812,28 +885,34 @@ export function TechniquesView({
                             Page {pageNumber}
                           </span>
                           <span className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
-                            {chunks.length} nodes
+                            {chunks.length} section{chunks.length === 1 ? '' : 's'}
                           </span>
                         </div>
 
-                        <div className="space-y-2 pl-3 border-l-2" style={{ borderColor: 'var(--border-strong)' }}>
+                        <div className="space-y-2.5 pl-3 border-l-2" style={{ borderColor: 'var(--border-strong)' }}>
                           {chunks.map((c) => {
                             const selected = selectedMapChunk?.id === c.id;
                             const hasNote = notedChunkIds.has(c.id);
+                            const label = c.heading?.trim() || `Passage #${c.chunkIndex}`;
                             return (
                               <button
                                 key={c.id}
                                 type="button"
                                 onClick={() => setSelectedMapChunkId(c.id)}
-                                className="w-full text-left rounded-xl border px-3.5 py-2.5 transition cursor-pointer"
+                                className="w-full text-left rounded-xl border px-3.5 py-3 transition cursor-pointer block min-w-0"
                                 style={{
                                   backgroundColor: selected ? 'var(--accent-soft)' : 'var(--bg-canvas)',
                                   borderColor: selected ? 'var(--accent-border)' : 'var(--border-subtle)',
+                                  color: 'var(--ink-primary)',
                                 }}
                               >
-                                <div className="flex items-center justify-between gap-2">
-                                  <span className="text-xs font-medium line-clamp-1" dir="auto">
-                                    {c.heading || `Passage #${c.chunkIndex}`}
+                                <div className="flex items-center justify-between gap-2 min-w-0">
+                                  <span
+                                    className="text-xs font-semibold truncate block flex-1 min-w-0"
+                                    dir="auto"
+                                    style={{ color: 'var(--ink-primary)' }}
+                                  >
+                                    {label}
                                   </span>
                                   {hasNote && (
                                     <span
@@ -844,11 +923,11 @@ export function TechniquesView({
                                   )}
                                 </div>
                                 <div
-                                  className="text-[11px] line-clamp-1 mt-0.5"
+                                  className="text-[11px] truncate mt-1 block"
                                   dir="auto"
-                                  style={{ color: 'var(--ink-muted)' }}
+                                  style={{ color: 'var(--ink-secondary)' }}
                                 >
-                                  {c.content}
+                                  {c.content.slice(0, 120)}
                                 </div>
                               </button>
                             );
@@ -862,14 +941,14 @@ export function TechniquesView({
 
               {selectedMapChunk && (
                 <aside
-                  className="w-80 shrink-0 border-l p-5 overflow-y-auto space-y-4"
+                  className="w-72 xl:w-80 shrink-0 border-l p-5 overflow-y-auto space-y-4"
                   style={{
                     backgroundColor: 'var(--bg-surface)',
                     borderColor: 'var(--border-subtle)',
                   }}
                 >
                   <div className="font-mono-tech text-[11px]" style={{ color: 'var(--accent)' }}>
-                    Page {selectedMapChunk.pageNumber} · Node #{selectedMapChunk.chunkIndex}
+                    Page {selectedMapChunk.pageNumber} · Section #{selectedMapChunk.chunkIndex}
                   </div>
                   <h3 className="font-editorial text-xl font-medium" dir="auto">
                     {selectedMapChunk.heading || `Passage #${selectedMapChunk.chunkIndex}`}
@@ -877,15 +956,32 @@ export function TechniquesView({
                   <p dir="auto" className="text-xs leading-relaxed whitespace-pre-wrap" style={{ color: 'var(--ink-secondary)' }}>
                     {selectedMapChunk.content}
                   </p>
-                  <button
-                    type="button"
-                    onClick={() => onJumpToChunkInReader(selectedMapChunk.id, selectedMapChunk.pageNumber)}
-                    className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs font-medium text-white cursor-pointer"
-                    style={{ backgroundColor: 'var(--accent)' }}
-                  >
-                    <ExternalLink className="h-3.5 w-3.5" />
-                    Open in Study Reader
-                  </button>
+                  <div className="space-y-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => onJumpToChunkInReader(selectedMapChunk.id, selectedMapChunk.pageNumber)}
+                      className="btn-iris w-full inline-flex items-center justify-center gap-1.5 py-2.5 text-xs cursor-pointer"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" />
+                      Open in Study Reader
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLocalRecallChunkIds([selectedMapChunk.id]);
+                        setActiveTechnique('recall');
+                      }}
+                      className="w-full inline-flex items-center justify-center gap-1.5 rounded-full border py-2 text-xs font-medium cursor-pointer"
+                      style={{
+                        backgroundColor: 'var(--sage-soft)',
+                        borderColor: 'var(--sage-border)',
+                        color: 'var(--sage)',
+                      }}
+                    >
+                      <Brain className="h-3.5 w-3.5" />
+                      Recall this section
+                    </button>
+                  </div>
                 </aside>
               )}
             </>
@@ -1067,9 +1163,19 @@ export function TechniquesView({
             ) : currentDueCard ? (
               <>
                 <div className="flex items-center justify-between text-xs" style={{ color: 'var(--ink-muted)' }}>
-                  <span>
-                    Due card {cardIndex + 1} of {dueCards.length} ·{' '}
-                    {currentDueCard.documentTitle || 'Course Card'}
+                  <span className="inline-flex items-center gap-2">
+                    <span>
+                      Card {cardIndex + 1} of {dueCards.length} ·{' '}
+                      {currentDueCard.documentTitle || 'Course Card'}
+                    </span>
+                    {retryCardIds.has(currentDueCard.id) && (
+                      <span
+                        className="text-[10px] font-semibold px-2 py-0.5 rounded-full"
+                        style={{ backgroundColor: 'var(--warm-soft)', color: 'var(--warm)' }}
+                      >
+                        Retry this round
+                      </span>
+                    )}
                   </span>
                   <span className="font-mono-tech">
                     Reviewed {currentDueCard.reviewCount}×
@@ -1105,7 +1211,7 @@ export function TechniquesView({
                       dir={currentDueCard.language === 'ar' ? 'rtl' : 'auto'}
                       className="font-editorial text-2xl font-medium text-center"
                     >
-                      {currentDueCard.title}
+                      {currentDueCard.title.replace(/\s*—\s*Note$/, '')}
                     </div>
 
                     {/* Optional Memory Hook Cue before revealing */}
@@ -1230,16 +1336,46 @@ export function TechniquesView({
               </>
             ) : (
               <div
-                className="rounded-3xl border border-dashed p-8 text-center space-y-2"
+                className="rounded-3xl border border-dashed p-8 text-center space-y-3"
                 style={{ borderColor: 'var(--border-strong)' }}
               >
                 <CheckCircle2 className="h-7 w-7 mx-auto" style={{ color: 'var(--sage)' }} />
                 <div className="font-editorial text-xl">All caught up for now</div>
                 <p className="text-xs max-w-sm mx-auto" style={{ color: 'var(--ink-muted)' }}>
-                  No scheduled flashcards are due right now. Create a card above, toggle{' '}
-                  <strong>Add to Flashcards</strong> on any note in Notes, or save one from a
-                  lecture passage below.
+                  No scheduled flashcards are due right now. Add a card above, toggle{' '}
+                  <strong>+ Flashcard</strong> on any note, or keep momentum with Active Recall or a Quiz.
                 </p>
+                {doc && (
+                  <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setActiveTechnique('recall')}
+                      className="inline-flex items-center gap-1.5 rounded-full border px-4 py-1.5 text-xs font-medium cursor-pointer"
+                      style={{
+                        backgroundColor: 'var(--sage-soft)',
+                        borderColor: 'var(--sage-border)',
+                        color: 'var(--sage)',
+                      }}
+                    >
+                      <Brain className="h-3.5 w-3.5" />
+                      <span>Active Recall</span>
+                      <ArrowRight className="h-3 w-3" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTechnique('quizzes')}
+                      className="inline-flex items-center gap-1.5 rounded-full border px-4 py-1.5 text-xs font-medium cursor-pointer"
+                      style={{
+                        backgroundColor: 'var(--accent-soft)',
+                        borderColor: 'var(--accent-border)',
+                        color: 'var(--accent)',
+                      }}
+                    >
+                      <HelpCircle className="h-3.5 w-3.5" />
+                      <span>Take a Quiz</span>
+                    </button>
+                  </div>
+                )}
               </div>
             )}
 

@@ -1,7 +1,8 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { buildHighlightSegments, resolveHighlightOffsets } from './highlightSegments.ts';
+import { buildHighlightSegments, extractFirstSentence, resolveHighlightOffsets } from './highlightSegments.ts';
+import { formatLocalDateIso } from './dateFormat.ts';
 import { resolveProjectLoadTarget } from './deepLink.ts';
 import { parseSafeMarkdownBlocks } from './markdownPreview.ts';
 import { loadMigratedPreferences, PREFS_STORAGE_KEY_V2, PREFS_STORAGE_KEY_V3 } from './profileMigration.ts';
@@ -181,5 +182,29 @@ describe('resolveProjectLoadTarget (Finding #1 — Cross-course deep-link preser
     assert.equal(target.chunkId, null);
     assert.equal(target.pageNumber, 1);
     assert.equal(target.consumedPending, false);
+  });
+});
+
+describe('extractFirstSentence & formatLocalDateIso (QA Polish)', () => {
+  it('extractFirstSentence stops at sentence boundary without cutting mid-word', () => {
+    const paragraph =
+      'Elasticity is the degree to which a cloud system adapts to workload changes automatically. Unlike static provisioning, it shrinks capacity when traffic drops.';
+    assert.equal(
+      extractFirstSentence(paragraph),
+      'Elasticity is the degree to which a cloud system adapts to workload changes automatically.'
+    );
+
+    const longNoPunct = 'word '.repeat(60).trim();
+    const cut = extractFirstSentence(longNoPunct, 50);
+    assert.ok(cut.length <= 50);
+    assert.ok(!cut.endsWith(' '));
+    assert.ok(longNoPunct.startsWith(cut));
+    assert.equal(longNoPunct[cut.length], ' ');
+  });
+
+  it('formatLocalDateIso uses local calendar date instead of UTC shift', () => {
+    const localLate = new Date(2026, 11, 26, 23, 30, 0);
+    assert.equal(formatLocalDateIso(0, localLate), '2026-12-26');
+    assert.equal(formatLocalDateIso(2, localLate), '2026-12-28');
   });
 });

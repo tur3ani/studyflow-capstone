@@ -228,26 +228,9 @@ export function SettingsView({ user, onSaveProfile }: SettingsViewProps) {
               />
             </div>
 
-            {/* Transparent Heatmap Formula Breakdown */}
-            <div
-              className="rounded-2xl border p-4 text-xs space-y-2"
-              style={{
-                backgroundColor: 'var(--bg-elevated)',
-                borderColor: 'var(--border-subtle)',
-              }}
-            >
-              <div className="font-semibold">How your Study Heatmap is calculated</div>
-              <div className="grid sm:grid-cols-2 gap-2 text-[11px]" style={{ color: 'var(--ink-secondary)' }}>
-                <div>• <strong>+3 pts</strong> — Closed-book Active Recall entry</div>
-                <div>• <strong>+2 pts</strong> — Note, Highlight, or Glossary Term saved</div>
-                <div>• <strong>+2 pts</strong> — Lecture PDF imported</div>
-                <div>• <strong>+1 pt</strong> — Quiz attempt submitted or session started</div>
-              </div>
-              <p className="text-[11px] pt-1" style={{ color: 'var(--ink-muted)' }}>
-                Each square on the 12-week heatmap scales from 0% to 100% of your{' '}
-                <strong>{dailyGoalPoints} pt</strong> daily goal (darkest green = daily goal met).
-              </p>
-            </div>
+            <p className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+              Your 12-week heatmap scales to <strong>{dailyGoalPoints} pts/day</strong> (Active Recall +3, Notes &amp; Imports +2, Quiz checks +1).
+            </p>
 
             <div className="flex justify-end">
               <button
@@ -419,30 +402,30 @@ export function SettingsView({ user, onSaveProfile }: SettingsViewProps) {
                       <span className="h-2 w-2 rounded-full bg-[#15846e]" />
                     </span>
                   </div>
-                  <div className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
-                    Pure black void, Electric Iris pills & Saffron sparks
+                    <div className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+                      Deep dark surface designed for late-night focus
+                    </div>
                   </div>
                 </div>
-              </div>
-              {theme === 'dark' && <Check className="h-4 w-4" style={{ color: 'var(--accent)' }} />}
-            </button>
+                {theme === 'dark' && <Check className="h-4 w-4" style={{ color: 'var(--accent)' }} />}
+              </button>
 
-            <button
-              type="button"
-              onClick={() => theme !== 'light' && toggleTheme()}
-              className="rounded-2xl border p-4 text-left flex items-center justify-between cursor-pointer"
-              style={{
-                backgroundColor: theme === 'light' ? 'var(--accent-soft)' : 'var(--bg-canvas)',
-                borderColor: theme === 'light' ? 'var(--accent-border)' : 'var(--border-subtle)',
-              }}
-            >
-              <div className="flex items-center gap-3">
-                <Sun className="h-4 w-4" style={{ color: 'var(--warm)' }} />
-                <div>
-                  <div className="text-xs font-semibold">Editorial Paper (Light)</div>
-                  <div className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
-                    Warm alabaster canvas harmonized with Iris & Verdant
-                  </div>
+              <button
+                type="button"
+                onClick={() => theme !== 'light' && toggleTheme()}
+                className="rounded-2xl border p-4 text-left flex items-center justify-between cursor-pointer"
+                style={{
+                  backgroundColor: theme === 'light' ? 'var(--accent-soft)' : 'var(--bg-canvas)',
+                  borderColor: theme === 'light' ? 'var(--accent-border)' : 'var(--border-subtle)',
+                }}
+              >
+                <div className="flex items-center gap-3">
+                  <Sun className="h-4 w-4" style={{ color: 'var(--warm)' }} />
+                  <div>
+                    <div className="text-xs font-semibold">Editorial Paper (Light)</div>
+                    <div className="text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+                      Warm paper canvas for daytime reading
+                    </div>
                 </div>
               </div>
               {theme === 'light' && <Check className="h-4 w-4" style={{ color: 'var(--accent)' }} />}
