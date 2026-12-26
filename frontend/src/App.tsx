@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  BookOpen,
-  Compass,
+  CheckCircle2,
   Home,
+  LifeBuoy,
+  Maximize2,
   Moon,
-  NotebookPen,
   PanelLeftOpen,
   Search,
   Settings,
@@ -15,9 +15,9 @@ import { AuthPage } from './components/AuthPage';
 import { CommandPalette } from './components/CommandPalette';
 import { DashboardHome } from './components/DashboardHome';
 import { NotesView } from './components/NotesView';
-import { ReaderView, type ReaderSplitMode, type SaveNotePayload } from './components/ReaderView';
-import { GuidedSessionBar } from './components/reader/GuidedSessionBar';
-import { GuidedSessionStart } from './components/reader/GuidedSessionStart';
+import { ReaderView, type SaveNotePayload } from './components/ReaderView';
+import { RightStudioRail, type RightToolKind } from './components/RightStudioRail';
+import { FocusToolPanel } from './components/reader/FocusToolPanel';
 import { GuidedSessionWrapUp } from './components/reader/GuidedSessionWrapUp';
 import { SettingsView } from './components/SettingsView';
 import { Sidebar } from './components/Sidebar';
@@ -76,10 +76,9 @@ export default function App() {
 
   const [selectedChunkId, setSelectedChunkId] = useState<string | null>(null);
   const [highlightedChunkId, setHighlightedChunkId] = useState<string | null>(null);
-  const [splitMode, setSplitMode] = useState<ReaderSplitMode>('none');
+  const [splitMode, setSplitMode] = useState<RightToolKind>('none');
   const [pdfViewPage, setPdfViewPage] = useState<number>(1);
   const [focusedNoteId, setFocusedNoteId] = useState<string | null>(null);
-  const [skippedGuidedDocIds, setSkippedGuidedDocIds] = useState<Set<string>>(() => new Set());
   const [wrapUpSession, setWrapUpSession] = useState<StudySessionDto | null>(null);
   const [returnContextBanner, setReturnContextBanner] = useState<{ label: string; detail?: string } | null>(null);
   const [preselectedRecallChunkIds, setPreselectedRecallChunkIds] = useState<string[]>([]);
@@ -713,7 +712,6 @@ export default function App() {
       });
     }
 
-    setSkippedGuidedDocIds((prev) => new Set(prev).add(selectedDocument.id));
     await refreshDashboard();
     notify(
       payload.returnDate
@@ -722,18 +720,50 @@ export default function App() {
     );
   };
 
+  // Smart drawer helper: auto-tucks the left sidebar on laptop widths (< 1360px) so the lecture never gets squeezed
+  const setRightTool = (nextTool: RightToolKind) => {
+    setSplitMode(nextTool);
+    if (nextTool !== 'none' && window.innerWidth < 1360) {
+      setSidebarOpen(false);
+    }
+  };
+
   const openPdfAtPage = (page: number) => {
     setPdfViewPage(Math.max(1, page));
-    setSplitMode('pdf');
+    setRightTool('pdf');
+  };
+
+  const handleToggleRightTool = (tool: Exclude<RightToolKind, 'none'>) => {
+    setWrapUpSession(null);
+    if (lectureTab !== 'reader') {
+      setLectureTab('reader');
+      if (tool === 'pdf') {
+        const activeChunk = selectedDocument?.chunks.find((c) => c.id === selectedChunkId);
+        openPdfAtPage(activeChunk?.pageNumber ?? 1);
+      } else {
+        setRightTool(tool);
+      }
+      return;
+    }
+
+    if (splitMode === tool) {
+      setSplitMode('none');
+    } else if (tool === 'pdf') {
+      const activeChunk = selectedDocument?.chunks.find((c) => c.id === selectedChunkId);
+      openPdfAtPage(activeChunk?.pageNumber ?? 1);
+    } else {
+      setRightTool(tool);
+    }
   };
 
   const dueFlashcardsCount = dashboard?.dueFlashcardsCount ?? 0;
-
-  const lectureTabs: { id: LectureTab; label: string; icon: typeof BookOpen; badge?: number }[] = [
-    { id: 'reader', label: 'Study Reader', icon: BookOpen },
-    { id: 'notes', label: 'Notes', icon: NotebookPen, badge: notes.length },
-    { id: 'techniques', label: 'Techniques', icon: Compass, badge: dueFlashcardsCount > 0 ? dueFlashcardsCount : undefined },
-  ];
+  const activeDocNotesCount = selectedDocument
+    ? notes.filter((n) => n.documentId === selectedDocument.id).length
+    : notes.length;
+  const unresolvedParkedThoughtsCount = (activeGuidedSession?.parkedThoughts ?? []).filter(
+    (t) => !t.resolved
+  ).length;
+  const isPdfSelectedDoc = Boolean(selectedDocument?.originalFileName.toLowerCase().endsWith('.pdf'));
 
   return (
     <div
@@ -755,10 +785,10 @@ export default function App() {
         }}
       />
 
-      {/* Calm Velvet / Paper Toast Notification */}
+      {/* Calm Velvet / Paper Toast Notification (offset from Right Studio Rail) */}
       {toast && (
         <div
-          className="fixed bottom-5 right-5 z-50 rounded-2xl border px-4 py-2.5 text-xs font-medium shadow-xl flex items-center gap-2.5"
+          className="fixed bottom-5 right-16 z-50 rounded-2xl border px-4 py-2.5 text-xs font-medium shadow-xl flex items-center gap-2.5"
           style={
             toast.tone === 'error'
               ? {
@@ -800,7 +830,7 @@ export default function App() {
         onToggleSplitNotes={() => {
           setActiveView('course');
           setLectureTab('reader');
-          setSplitMode((m) => (m === 'notes' ? 'none' : 'notes'));
+          setRightTool(splitMode === 'notes' ? 'none' : 'notes');
         }}
         onToggleSplitPdf={() => {
           setActiveView('course');
@@ -879,20 +909,25 @@ export default function App() {
       <div className="flex-1 flex flex-col min-w-0 h-screen overflow-hidden">
         {!zenMode && (
           <header
-            className="h-14 shrink-0 px-4 border-b flex items-center justify-between gap-4"
+            className="h-12 shrink-0 px-4 border-b flex items-center justify-between gap-3"
             style={{
               backgroundColor: 'var(--bg-canvas)',
               borderColor: 'var(--border-subtle)',
             }}
           >
-            {/* Left: Sidebar expand + Context Breadcrumb */}
-            <div className="flex items-center gap-2.5 min-w-0">
+            {/* Left: Sidebar expand + Clean Context Breadcrumb */}
+            <div className="flex items-center gap-2 min-w-0">
               {!sidebarOpen && (
                 <button
                   type="button"
-                  onClick={() => setSidebarOpen(true)}
-                  title="Open sidebar"
-                  className="p-1.5 rounded-lg border transition cursor-pointer"
+                  onClick={() => {
+                    setSidebarOpen(true);
+                    if (window.innerWidth < 1360 && splitMode !== 'none') {
+                      setSplitMode('none');
+                    }
+                  }}
+                  title="Open courses sidebar"
+                  className="p-1.5 rounded-lg border transition cursor-pointer shrink-0"
                   style={{
                     backgroundColor: 'var(--bg-surface)',
                     borderColor: 'var(--border-subtle)',
@@ -931,83 +966,96 @@ export default function App() {
                     Home
                   </button>
                   <span style={{ color: 'var(--ink-muted)' }}>/</span>
-                  <span className="font-medium truncate hidden md:inline" style={{ color: 'var(--ink-secondary)' }}>
+                  <span className="font-medium truncate" style={{ color: 'var(--ink-secondary)' }}>
                     {activeProject?.courseCode ? `${activeProject.courseCode} · ` : ''}
                     {activeProject?.name ?? 'Course'}
                   </span>
+                  {selectedDocument && (
+                    <>
+                      <span className="hidden sm:inline" style={{ color: 'var(--ink-muted)' }}>/</span>
+                      <span
+                        className="truncate hidden sm:inline max-w-[240px]"
+                        dir="auto"
+                        style={{ color: 'var(--ink-primary)' }}
+                      >
+                        {selectedDocument.title}
+                      </span>
+                    </>
+                  )}
                 </div>
               )}
             </div>
 
-            {/* Center: Lecture Studio Tabs ONLY when inside a Course */}
-            {activeView === 'course' && (
-              <nav
-                className="flex items-center rounded-2xl p-1 border shrink-0"
-                style={{
-                  backgroundColor: 'var(--bg-sidebar)',
-                  borderColor: 'var(--border-subtle)',
-                }}
-              >
-                {lectureTabs.map((t) => {
-                  const Icon = t.icon;
-                  const active = lectureTab === t.id;
-                  return (
-                    <button
-                      key={t.id}
-                      type="button"
-                      onClick={() => setLectureTab(t.id)}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-medium transition cursor-pointer whitespace-nowrap shrink-0"
-                      style={
-                        active
-                          ? {
-                              backgroundColor: 'var(--bg-surface)',
-                              color: 'var(--ink-primary)',
-                              boxShadow: '0 1px 2px rgba(0,0,0,0.06)',
-                            }
-                          : { color: 'var(--ink-secondary)' }
-                      }
-                    >
-                      <Icon
-                        className="h-3.5 w-3.5 shrink-0"
-                        style={{ color: active ? 'var(--accent)' : 'var(--ink-muted)' }}
-                      />
-                      <span>{t.label}</span>
-                      {typeof t.badge === 'number' && t.badge > 0 && (
-                        <span
-                          className="font-mono-tech text-[10px] px-1.5 rounded-full"
-                          style={{
-                            backgroundColor:
-                              t.id === 'techniques'
-                                ? 'var(--sage-soft)'
-                                : active
-                                  ? 'var(--accent-soft)'
-                                  : 'var(--bg-hover)',
-                            color:
-                              t.id === 'techniques'
-                                ? 'var(--sage)'
-                                : active
-                                  ? 'var(--accent)'
-                                  : 'var(--ink-muted)',
-                          }}
-                        >
-                          {t.badge}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </nav>
-            )}
-
-            {/* Right: Show Search + Theme ONLY when Sidebar is collapsed (avoids duplicate Ctrl K button) */}
+            {/* Right: Quiet Course Focus Pill (Full AI Assist only) + Zen + Collapsed Search/Theme */}
             <div className="flex items-center gap-1.5 shrink-0">
+              {activeView === 'course' && selectedDocument && canUseGuidedSessions && !wrapUpSession && (
+                activeGuidedSession ? (
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => handleToggleRightTool('focus')}
+                      className="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium cursor-pointer whitespace-nowrap"
+                      style={{
+                        backgroundColor: splitMode === 'focus' ? 'var(--warm-soft)' : 'var(--bg-surface)',
+                        borderColor: splitMode === 'focus' ? 'var(--warm-border)' : 'var(--border-subtle)',
+                        color: 'var(--warm)',
+                      }}
+                    >
+                      <LifeBuoy className="h-3 w-3" />
+                      <span>Focus · {activeGuidedSession.plannedMinutes ?? 25}m</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLectureTab('reader');
+                        setWrapUpSession(activeGuidedSession);
+                      }}
+                      className="btn-iris inline-flex items-center gap-1 px-3 py-1 text-[11px] cursor-pointer whitespace-nowrap"
+                    >
+                      <CheckCircle2 className="h-3 w-3" />
+                      <span>Wrap up</span>
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => handleToggleRightTool('focus')}
+                    className="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] cursor-pointer whitespace-nowrap hover:opacity-90"
+                    style={{
+                      backgroundColor: splitMode === 'focus' ? 'var(--accent-soft)' : 'var(--bg-surface)',
+                      borderColor: splitMode === 'focus' ? 'var(--accent-border)' : 'var(--border-subtle)',
+                      color: splitMode === 'focus' ? 'var(--accent)' : 'var(--ink-secondary)',
+                    }}
+                  >
+                    <LifeBuoy className="h-3 w-3" />
+                    <span>Focus</span>
+                  </button>
+                )
+              )}
+
+              {activeView === 'course' && lectureTab === 'reader' && selectedDocument && (
+                <button
+                  type="button"
+                  onClick={() => setZenMode(true)}
+                  title="Zen reading desk"
+                  className="p-1.5 rounded-lg border cursor-pointer"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: 'var(--border-subtle)',
+                    color: 'var(--ink-muted)',
+                  }}
+                >
+                  <Maximize2 className="h-3.5 w-3.5" />
+                </button>
+              )}
+
               {!sidebarOpen && (
                 <>
                   <button
                     type="button"
                     onClick={() => setPaletteOpen(true)}
                     title="Command Palette (Ctrl+K)"
-                    className="inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs transition cursor-pointer"
+                    className="inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-xs transition cursor-pointer"
                     style={{
                       backgroundColor: 'var(--bg-surface)',
                       borderColor: 'var(--border-subtle)',
@@ -1022,7 +1070,7 @@ export default function App() {
                     type="button"
                     onClick={toggleTheme}
                     title="Toggle theme"
-                    className="p-2 rounded-xl border cursor-pointer"
+                    className="p-1.5 rounded-lg border cursor-pointer"
                     style={{
                       backgroundColor: 'var(--bg-surface)',
                       borderColor: 'var(--border-subtle)',
@@ -1076,43 +1124,49 @@ export default function App() {
         )}
 
         {activeView === 'course' && (
-          <>
-            {lectureTab === 'reader' && (
-              <ReaderView
-                document={selectedDocument}
-                notes={notes}
-                sessions={sessions}
-                defaultLanguage={user.preferredLanguage === 'ar' ? 'ar' : 'en'}
-                selectedChunkId={selectedChunkId}
-                highlightedChunkId={highlightedChunkId}
-                splitMode={splitMode}
-                pdfViewPage={pdfViewPage}
-                zenMode={zenMode}
-                returnContextBanner={returnContextBanner}
-                onDismissReturnBanner={() => setReturnContextBanner(null)}
-                hasActiveGuidedSession={Boolean(canUseGuidedSessions && activeGuidedSession)}
-                dueFlashcardsCount={dueFlashcardsCount}
-                onOpenWrapUp={() => {
-                  if (activeGuidedSession) setWrapUpSession(activeGuidedSession);
-                }}
-                onStartRecallFromReader={(chunkIds) => {
-                  setPreselectedRecallChunkIds(chunkIds);
-                  setInitialTechnique('recall');
-                  setLectureTab('techniques');
-                }}
-                onOpenFlashcardsFromReader={() => {
-                  setInitialTechnique('flashcards');
-                  setLectureTab('techniques');
-                }}
-                onOpenMindMapFromReader={() => {
-                  setInitialTechnique('mindmap');
-                  setLectureTab('techniques');
-                }}
-                guidedHeaderSlot={
-                  canUseGuidedSessions && selectedDocument && !zenMode && !wrapUpSession ? (
-                    activeGuidedSession ? (
-                      <GuidedSessionBar
+          <div className="flex-1 flex min-h-0 overflow-hidden">
+            <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
+              {lectureTab === 'reader' && (
+                <ReaderView
+                  document={selectedDocument}
+                  notes={notes}
+                  sessions={sessions}
+                  defaultLanguage={user.preferredLanguage === 'ar' ? 'ar' : 'en'}
+                  selectedChunkId={selectedChunkId}
+                  highlightedChunkId={highlightedChunkId}
+                  splitMode={splitMode}
+                  pdfViewPage={pdfViewPage}
+                  zenMode={zenMode}
+                  returnContextBanner={returnContextBanner}
+                  onDismissReturnBanner={() => setReturnContextBanner(null)}
+                  hasActiveGuidedSession={Boolean(canUseGuidedSessions && activeGuidedSession)}
+                  dueFlashcardsCount={dueFlashcardsCount}
+                  onExpandNotesFull={() => {
+                    setSplitMode('none');
+                    setLectureTab('notes');
+                  }}
+                  onOpenWrapUp={() => {
+                    if (activeGuidedSession) setWrapUpSession(activeGuidedSession);
+                  }}
+                  onStartRecallFromReader={(chunkIds) => {
+                    setPreselectedRecallChunkIds(chunkIds);
+                    setInitialTechnique('recall');
+                    setLectureTab('techniques');
+                  }}
+                  onOpenFlashcardsFromReader={() => {
+                    setInitialTechnique('flashcards');
+                    setLectureTab('techniques');
+                  }}
+                  onOpenMindMapFromReader={() => {
+                    setInitialTechnique('mindmap');
+                    setLectureTab('techniques');
+                  }}
+                  focusDrawerSlot={
+                    canUseGuidedSessions && selectedDocument ? (
+                      <FocusToolPanel
+                        document={selectedDocument}
                         session={activeGuidedSession}
+                        warmupPromptNote={warmupPromptNote}
                         activeChunk={
                           selectedDocument.chunks.find((c) => c.id === selectedChunkId) ??
                           selectedDocument.chunks[0] ??
@@ -1121,142 +1175,165 @@ export default function App() {
                         defaultLanguage={user.preferredLanguage === 'ar' ? 'ar' : 'en'}
                         canUseAiExplain={canUseAiExplain}
                         dashboard={dashboard}
+                        onStartSession={handleStartGuidedSession}
                         onUpdateSession={handleUpdateGuidedSession}
                         onSaveNote={handleSaveNote}
                         onHelpLevelUsed={handleHelpLevelUsed}
-                        onOpenWrapUp={() => setWrapUpSession(activeGuidedSession)}
-                      />
-                    ) : !skippedGuidedDocIds.has(selectedDocument.id) ? (
-                      <GuidedSessionStart
-                        document={selectedDocument}
-                        warmupPromptNote={warmupPromptNote}
-                        onStart={handleStartGuidedSession}
-                        onSkip={() =>
-                          setSkippedGuidedDocIds((prev) => new Set(prev).add(selectedDocument.id))
-                        }
+                        onOpenWrapUp={() => {
+                          if (activeGuidedSession) setWrapUpSession(activeGuidedSession);
+                        }}
+                        onClose={() => setSplitMode('none')}
                       />
                     ) : null
-                  ) : null
-                }
-                guidedOverlaySlot={
-                  wrapUpSession && selectedDocument ? (
-                    <GuidedSessionWrapUp
-                      session={wrapUpSession}
-                      document={selectedDocument}
-                      dueFlashcardsCount={dueFlashcardsCount}
-                      onComplete={handleCompleteGuidedSession}
-                      onOpenFlashcards={() => {
-                        setWrapUpSession(null);
-                        setInitialTechnique('flashcards');
-                        setLectureTab('techniques');
-                      }}
-                      onOpenHome={() => {
-                        setWrapUpSession(null);
-                        setActiveView('dashboard');
-                        void refreshDashboard();
-                      }}
-                      onFinishToReader={() => setWrapUpSession(null)}
-                      onCancel={() => setWrapUpSession(null)}
-                    />
-                  ) : null
-                }
-                onToggleZen={() => setZenMode((v) => !v)}
-                onSelectChunk={(chunk) => {
-                  setSelectedChunkId(chunk.id);
-                  setHighlightedChunkId(null);
-                  if (activeGuidedSession && activeGuidedSession.lastChunkId !== chunk.id) {
-                    const sessionId = activeGuidedSession.id;
-                    if (chunkPatchTimerRef.current) clearTimeout(chunkPatchTimerRef.current);
-                    chunkPatchTimerRef.current = setTimeout(() => {
-                      void api
-                        .patchSession(sessionId, { lastChunkId: chunk.id })
-                        .then((u) =>
-                          setSessions((prev) =>
-                            prev.map((s) => (s.id === u.id ? { ...s, lastChunkId: u.lastChunkId } : s))
-                          )
-                        )
-                        .catch(() => {});
-                    }, 450);
                   }
-                }}
-                onChangeSplitMode={(nextMode, page) => {
-                  if (page) setPdfViewPage(page);
-                  setSplitMode(nextMode);
-                }}
-                onOpenPdfAtPage={openPdfAtPage}
-                onTriggerUpload={() => fileInputRef.current?.click()}
-                onSaveNote={handleSaveNote}
-                onUpdateNote={handleUpdateNote}
-                onDeleteNote={handleDeleteNote}
-                onJumpToChunk={(chunkId, openPdfPage) => {
-                  setSelectedChunkId(chunkId);
-                  setHighlightedChunkId(chunkId);
-                  if (openPdfPage) openPdfAtPage(openPdfPage);
-                }}
-                onHelpLevelUsed={handleHelpLevelUsed}
-                onSaveTurningPoint={handleSaveTurningPoint}
-                onNotify={(msg) => notify(msg)}
-              />
-            )}
+                  guidedOverlaySlot={
+                    wrapUpSession && selectedDocument ? (
+                      <GuidedSessionWrapUp
+                        session={wrapUpSession}
+                        document={selectedDocument}
+                        dueFlashcardsCount={dueFlashcardsCount}
+                        onComplete={handleCompleteGuidedSession}
+                        onOpenFlashcards={() => {
+                          setWrapUpSession(null);
+                          setInitialTechnique('flashcards');
+                          setLectureTab('techniques');
+                        }}
+                        onOpenHome={() => {
+                          setWrapUpSession(null);
+                          setActiveView('dashboard');
+                          void refreshDashboard();
+                        }}
+                        onFinishToReader={() => setWrapUpSession(null)}
+                        onCancel={() => setWrapUpSession(null)}
+                      />
+                    ) : null
+                  }
+                  onToggleZen={() => setZenMode((v) => !v)}
+                  onSelectChunk={(chunk) => {
+                    setSelectedChunkId(chunk.id);
+                    setHighlightedChunkId(null);
+                    if (activeGuidedSession && activeGuidedSession.lastChunkId !== chunk.id) {
+                      const sessionId = activeGuidedSession.id;
+                      if (chunkPatchTimerRef.current) clearTimeout(chunkPatchTimerRef.current);
+                      chunkPatchTimerRef.current = setTimeout(() => {
+                        void api
+                          .patchSession(sessionId, { lastChunkId: chunk.id })
+                          .then((u) =>
+                            setSessions((prev) =>
+                              prev.map((s) => (s.id === u.id ? { ...s, lastChunkId: u.lastChunkId } : s))
+                            )
+                          )
+                          .catch(() => {});
+                      }, 450);
+                    }
+                  }}
+                  onChangeSplitMode={(nextMode, page) => {
+                    if (page) setPdfViewPage(page);
+                    setRightTool(nextMode);
+                  }}
+                  onOpenPdfAtPage={openPdfAtPage}
+                  onTriggerUpload={() => fileInputRef.current?.click()}
+                  onSaveNote={handleSaveNote}
+                  onUpdateNote={handleUpdateNote}
+                  onDeleteNote={handleDeleteNote}
+                  onJumpToChunk={(chunkId, openPdfPage) => {
+                    setSelectedChunkId(chunkId);
+                    setHighlightedChunkId(chunkId);
+                    if (openPdfPage) openPdfAtPage(openPdfPage);
+                  }}
+                  onHelpLevelUsed={handleHelpLevelUsed}
+                  onSaveTurningPoint={handleSaveTurningPoint}
+                  onNotify={(msg) => notify(msg)}
+                />
+              )}
 
-            {lectureTab === 'notes' && (
-              <NotesView
-                notes={notes}
-                activeDocumentId={selectedDocument?.id ?? null}
-                initialSelectedNoteId={focusedNoteId}
-                onCreateStandaloneNote={handleCreateStandaloneNote}
-                onUpdateNote={handleUpdateNote}
-                onDeleteNote={handleDeleteNote}
-                onJumpToSource={handleJumpToNoteSource}
-                onOpenSplitWithReader={() => {
+              {lectureTab === 'notes' && (
+                <NotesView
+                  notes={notes}
+                  activeDocumentId={selectedDocument?.id ?? null}
+                  initialSelectedNoteId={focusedNoteId}
+                  onCreateStandaloneNote={handleCreateStandaloneNote}
+                  onUpdateNote={handleUpdateNote}
+                  onDeleteNote={handleDeleteNote}
+                  onJumpToSource={handleJumpToNoteSource}
+                  onOpenSplitWithReader={() => {
+                    setLectureTab('reader');
+                    setRightTool('notes');
+                  }}
+                  onOpenFlashcards={() => {
+                    setInitialTechnique('flashcards');
+                    setLectureTab('techniques');
+                  }}
+                />
+              )}
+
+              {lectureTab === 'techniques' && (
+                <TechniquesView
+                  projectId={selectedProjectId}
+                  document={selectedDocument}
+                  notes={notes}
+                  sessions={sessions}
+                  initialTechnique={initialTechnique}
+                  preselectedRecallChunkIds={preselectedRecallChunkIds}
+                  onChangeTechnique={(tech) => setInitialTechnique(tech)}
+                  onCreateSession={handleCreateSession}
+                  onSaveRecall={handleSaveRecall}
+                  onSaveTurningPoint={handleSaveTurningPoint}
+                  onSaveManualFlashcard={({ chunk, front, back }) =>
+                    handleSaveNote({
+                      chunk,
+                      title: front,
+                      contentMarkdown: back,
+                      sourcePageNumber: chunk.pageNumber,
+                      language: /[\u0600-\u06FF]/.test(back) ? 'ar' : 'en',
+                      sourceType: 'GlossaryTerm',
+                      inReviewQueue: true,
+                    })
+                  }
+                  onJumpToChunkInReader={(chunkId, pageNumber) => {
+                    setSelectedChunkId(chunkId);
+                    setHighlightedChunkId(chunkId);
+                    if (pageNumber) openPdfAtPage(pageNumber);
+                    setLectureTab('reader');
+                  }}
+                  onQuizAttemptSaved={() => void refreshDashboard()}
+                  onReviewCompleted={(updatedNote) => {
+                    if (updatedNote) {
+                      setNotes((prev) => prev.map((n) => (n.id === updatedNote.id ? updatedNote : n)));
+                    }
+                    void refreshDashboard();
+                  }}
+                />
+              )}
+            </div>
+
+            {/* Slim Obsidian-style Right Studio Rail housing Reading Tools & Practice Techniques */}
+            {!zenMode && (
+              <RightStudioRail
+                centerMode={lectureTab}
+                activeTechnique={initialTechnique}
+                rightTool={splitMode}
+                hasDocument={Boolean(selectedDocument)}
+                isPdfDoc={isPdfSelectedDoc}
+                docNotesCount={activeDocNotesCount}
+                dueFlashcardsCount={dueFlashcardsCount}
+                canUseGuidedSessions={canUseGuidedSessions}
+                hasActiveGuidedSession={Boolean(activeGuidedSession)}
+                parkedThoughtsCount={unresolvedParkedThoughtsCount}
+                onSelectReader={() => {
+                  setWrapUpSession(null);
                   setLectureTab('reader');
-                  setSplitMode('notes');
+                  setSplitMode('none');
                 }}
-                onOpenFlashcards={() => {
-                  setInitialTechnique('flashcards');
+                onToggleRightTool={handleToggleRightTool}
+                onSelectTechnique={(tech) => {
+                  setWrapUpSession(null);
+                  setInitialTechnique(tech);
                   setLectureTab('techniques');
                 }}
               />
             )}
-
-            {lectureTab === 'techniques' && (
-              <TechniquesView
-                projectId={selectedProjectId}
-                document={selectedDocument}
-                notes={notes}
-                sessions={sessions}
-                initialTechnique={initialTechnique}
-                preselectedRecallChunkIds={preselectedRecallChunkIds}
-                onCreateSession={handleCreateSession}
-                onSaveRecall={handleSaveRecall}
-                onSaveTurningPoint={handleSaveTurningPoint}
-                onSaveManualFlashcard={({ chunk, front, back }) =>
-                  handleSaveNote({
-                    chunk,
-                    title: front,
-                    contentMarkdown: back,
-                    sourcePageNumber: chunk.pageNumber,
-                    language: /[\u0600-\u06FF]/.test(back) ? 'ar' : 'en',
-                    sourceType: 'GlossaryTerm',
-                    inReviewQueue: true,
-                  })
-                }
-                onJumpToChunkInReader={(chunkId, pageNumber) => {
-                  setSelectedChunkId(chunkId);
-                  setHighlightedChunkId(chunkId);
-                  if (pageNumber) setPdfViewPage(pageNumber);
-                  setLectureTab('reader');
-                }}
-                onQuizAttemptSaved={() => void refreshDashboard()}
-                onReviewCompleted={(updatedNote) => {
-                  if (updatedNote) {
-                    setNotes((prev) => prev.map((n) => (n.id === updatedNote.id ? updatedNote : n)));
-                  }
-                  void refreshDashboard();
-                }}
-              />
-            )}
-          </>
+          </div>
         )}
       </div>
     </div>

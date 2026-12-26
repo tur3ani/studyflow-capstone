@@ -8,6 +8,7 @@ interface LectureOutlineDrawerProps {
   highlightedChunkIds: Set<string>;
   notedChunkIds: Set<string>;
   recalledChunkIds: Set<string>;
+  embedded?: boolean;
   onSelectChunk: (chunkId: string, pageNumber: number) => void;
   onClose: () => void;
 }
@@ -18,6 +19,7 @@ export function LectureOutlineDrawer({
   highlightedChunkIds,
   notedChunkIds,
   recalledChunkIds,
+  embedded = false,
   onSelectChunk,
   onClose,
 }: LectureOutlineDrawerProps) {
@@ -33,7 +35,7 @@ export function LectureOutlineDrawer({
 
   return (
     <aside
-      className="w-64 shrink-0 border-r flex flex-col min-h-0"
+      className={embedded ? 'flex-1 flex flex-col min-h-0' : 'w-64 shrink-0 border-r flex flex-col min-h-0'}
       style={{
         backgroundColor: 'var(--bg-sidebar)',
         borderColor: 'var(--border-subtle)',

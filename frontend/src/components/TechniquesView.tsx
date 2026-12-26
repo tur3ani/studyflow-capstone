@@ -5,9 +5,7 @@ import {
   Brain,
   CheckCircle2,
   ExternalLink,
-  GitBranch,
   HelpCircle,
-  Layers,
   Lightbulb,
   Loader2,
   Plus,
@@ -36,6 +34,7 @@ interface TechniquesViewProps {
   sessions: StudySessionDto[];
   initialTechnique?: TechniqueKind;
   preselectedRecallChunkIds?: string[];
+  onChangeTechnique?: (technique: TechniqueKind) => void;
   onCreateSession: (goal: string, selectedChunkIds: string[]) => Promise<StudySessionDto>;
   onSaveRecall: (sessionId: string, recallText: string) => Promise<StudySessionDto>;
   onSaveTurningPoint: (payload: {
@@ -62,6 +61,7 @@ export function TechniquesView({
   sessions,
   initialTechnique,
   preselectedRecallChunkIds,
+  onChangeTechnique,
   onCreateSession,
   onSaveRecall,
   onSaveTurningPoint,
@@ -71,11 +71,16 @@ export function TechniquesView({
   onReviewCompleted,
 }: TechniquesViewProps) {
   const { canUseAiQuiz } = useAiPreferences();
-  const [activeTechnique, setActiveTechnique] = useState<TechniqueKind>(initialTechnique ?? 'recall');
+  const [activeTechnique, setActiveTechniqueState] = useState<TechniqueKind>(initialTechnique ?? 'recall');
+
+  const setActiveTechnique = (tech: TechniqueKind) => {
+    setActiveTechniqueState(tech);
+    onChangeTechnique?.(tech);
+  };
 
   useEffect(() => {
     if (initialTechnique) {
-      setActiveTechnique(initialTechnique);
+      setActiveTechniqueState(initialTechnique);
     }
   }, [initialTechnique]);
 
@@ -365,73 +370,13 @@ export function TechniquesView({
     }
   };
 
-  const techniqueTabs: { id: TechniqueKind; label: string; icon: typeof Brain }[] = [
-    { id: 'recall', label: 'Active Recall', icon: Brain },
-    { id: 'quizzes', label: 'Quizzes', icon: HelpCircle },
-    { id: 'mindmap', label: 'Mind Map', icon: GitBranch },
-    { id: 'flashcards', label: 'Flashcards', icon: Layers },
-  ];
-
   const currentDueCard = dueCards[cardIndex] ?? dueCards[0] ?? null;
   const selectedMapChunk =
     doc?.chunks.find((c) => c.id === selectedMapChunkId) ?? doc?.chunks[0] ?? null;
 
   return (
     <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
-      {/* Sub-navigation bar inside Techniques */}
-      <div
-        className="px-6 py-3 border-b flex items-center justify-center gap-2 flex-wrap"
-        style={{
-          backgroundColor: 'var(--bg-elevated)',
-          borderColor: 'var(--border-subtle)',
-        }}
-      >
-        {techniqueTabs.map((t) => {
-          const Icon = t.icon;
-          const active = activeTechnique === t.id;
-          return (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setActiveTechnique(t.id)}
-              className="inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-medium transition cursor-pointer"
-              style={
-                active
-                  ? {
-                      backgroundColor: 'var(--bg-surface)',
-                      borderColor: 'var(--accent-border)',
-                      color: 'var(--ink-primary)',
-                      boxShadow: '0 1px 2px rgba(0,0,0,0.05)',
-                    }
-                  : {
-                      backgroundColor: 'transparent',
-                      borderColor: 'transparent',
-                      color: 'var(--ink-secondary)',
-                    }
-              }
-            >
-              <Icon
-                className="h-3.5 w-3.5"
-                style={{ color: active ? 'var(--accent)' : 'var(--ink-muted)' }}
-              />
-              <span>{t.label}</span>
-              {t.id === 'flashcards' && dueCards.length > 0 && (
-                <span
-                  className="font-mono-tech text-[10px] px-1.5 py-0.5 rounded-full leading-none"
-                  style={{
-                    backgroundColor: 'var(--sage-soft)',
-                    color: 'var(--sage)',
-                  }}
-                >
-                  {dueCards.length}
-                </span>
-              )}
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Technique 1: Active Recall (100% Non-AI) */}
+      {/* Technique 1: Active Recall (100% Non-AI) — technique switching now lives cleanly on the Right Studio Rail */}
       {activeTechnique === 'recall' && (
         <ActiveRecallView
           projectId={projectId}

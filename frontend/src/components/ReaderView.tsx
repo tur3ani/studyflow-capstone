@@ -11,11 +11,9 @@ import {
   GripVertical,
   Highlighter,
   Layers,
-  ListTree,
   Loader2,
   Maximize2,
   Minimize2,
-  NotebookPen,
   PenLine,
   Plus,
   Save,
@@ -34,12 +32,13 @@ import type {
   StudyNoteDto,
   StudySessionDto,
 } from '../types/models';
+import type { RightToolKind } from './RightStudioRail';
 import { LectureOutlineDrawer } from './reader/LectureOutlineDrawer';
 import { HIGHLIGHT_SWATCHES, PassageBlock } from './reader/PassageBlock';
 import { SteppedAiPanel } from './reader/SteppedAiPanel';
 import { extractFirstSentence, resolveHighlightOffsets } from '../utils/highlightSegments';
 
-export type ReaderSplitMode = 'none' | 'notes' | 'pdf';
+export type ReaderSplitMode = RightToolKind;
 
 interface GlossaryEntry {
   term: string;
@@ -82,22 +81,23 @@ interface ReaderViewProps {
   defaultLanguage: 'ar' | 'en';
   selectedChunkId: string | null;
   highlightedChunkId: string | null;
-  splitMode: ReaderSplitMode;
+  splitMode: RightToolKind;
   pdfViewPage: number;
   zenMode: boolean;
-  guidedHeaderSlot?: ReactNode;
+  focusDrawerSlot?: ReactNode;
   guidedOverlaySlot?: ReactNode;
   returnContextBanner?: { label: string; detail?: string } | null;
   onDismissReturnBanner?: () => void;
   hasActiveGuidedSession?: boolean;
   dueFlashcardsCount?: number;
+  onExpandNotesFull?: () => void;
   onOpenWrapUp?: () => void;
   onStartRecallFromReader?: (chunkIds: string[]) => void;
   onOpenFlashcardsFromReader?: () => void;
   onOpenMindMapFromReader?: () => void;
   onToggleZen: () => void;
   onSelectChunk: (chunk: DocumentChunkDto) => void;
-  onChangeSplitMode: (mode: ReaderSplitMode, page?: number) => void;
+  onChangeSplitMode: (mode: RightToolKind, page?: number) => void;
   onOpenPdfAtPage: (pageNumber: number) => void;
   onTriggerUpload: () => void;
   onSaveNote: (payload: SaveNotePayload) => Promise<void>;
@@ -130,12 +130,13 @@ export function ReaderView({
   splitMode,
   pdfViewPage,
   zenMode,
-  guidedHeaderSlot,
+  focusDrawerSlot,
   guidedOverlaySlot,
   returnContextBanner,
   onDismissReturnBanner,
   hasActiveGuidedSession,
   dueFlashcardsCount = 0,
+  onExpandNotesFull,
   onOpenWrapUp,
   onStartRecallFromReader,
   onOpenFlashcardsFromReader,
@@ -155,7 +156,6 @@ export function ReaderView({
 }: ReaderViewProps) {
   const { canUseAiExplain, canUseAiHints, canUseClassmateProbe } = useAiPreferences();
 
-  const [outlineOpen, setOutlineOpen] = useState(false);
   const [selectedPageFilter, setSelectedPageFilter] = useState<number | 'all'>('all');
 
   // Cached original file Blob per document + fresh object URL per page jump (or plain text for .txt/.md)
@@ -220,13 +220,6 @@ export function ReaderView({
     setPdfIframeSrc(null);
     setPlainSourceText(null);
   }, [doc?.id]);
-
-  // Prevent Outline + Right Split Pane from simultaneously crushing the reading column on standard laptop widths
-  useEffect(() => {
-    if (splitMode !== 'none' && outlineOpen && window.innerWidth < 1536) {
-      setOutlineOpen(false);
-    }
-  }, [splitMode, outlineOpen]);
 
   useEffect(() => {
     if (!highlightedChunkId) return;
@@ -567,9 +560,6 @@ export function ReaderView({
     );
   }
 
-  const currentContextPage =
-    selectedPageFilter !== 'all' ? selectedPageFilter : (activeChunk?.pageNumber ?? 1);
-
   return (
     <div ref={splitContainerRef} className="flex-1 flex min-h-0 overflow-hidden relative">
       {/* Floating Text-Selection Toolbar */}
@@ -684,159 +674,9 @@ export function ReaderView({
         </button>
       )}
 
-      {/* Collapsible Lecture Outline Drawer (Bird's-Eye View) */}
-      {outlineOpen && !zenMode && (
-        <LectureOutlineDrawer
-          chunks={doc.chunks}
-          selectedChunkId={selectedChunkId}
-          highlightedChunkIds={highlightedChunkIds}
-          notedChunkIds={notedChunkIds}
-          recalledChunkIds={recalledChunkIds}
-          onSelectChunk={(chunkId) => {
-            setSelectedPageFilter('all');
-            onJumpToChunk(chunkId);
-          }}
-          onClose={() => setOutlineOpen(false)}
-        />
-      )}
-
-      {/* Primary Reading Column */}
+      {/* Primary Reading Column (pure calm canvas — all tools moved to the Right Studio Rail) */}
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
-        {/* Compact Reader Toolbar */}
-        {!zenMode && (
-          <div
-            className="px-5 py-2.5 border-b flex flex-wrap items-center justify-between gap-2 shrink-0"
-            style={{
-              backgroundColor: 'var(--bg-canvas)',
-              borderColor: 'var(--border-subtle)',
-            }}
-          >
-            <div className="flex items-center gap-2 min-w-0">
-              <button
-                type="button"
-                onClick={() => {
-                  const next = !outlineOpen;
-                  setOutlineOpen(next);
-                  if (next && splitMode !== 'none' && window.innerWidth < 1536) {
-                    onChangeSplitMode('none');
-                  }
-                }}
-                className="inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-medium cursor-pointer transition whitespace-nowrap shrink-0"
-                style={
-                  outlineOpen
-                    ? {
-                        backgroundColor: 'var(--accent-soft)',
-                        borderColor: 'var(--accent-border)',
-                        color: 'var(--accent)',
-                      }
-                    : {
-                        backgroundColor: 'var(--bg-surface)',
-                        borderColor: 'var(--border-subtle)',
-                        color: 'var(--ink-secondary)',
-                      }
-                }
-              >
-                <ListTree className="h-3.5 w-3.5" />
-                <span>Outline</span>
-              </button>
-
-              {availablePages.length > 1 && (
-                <select
-                  value={selectedPageFilter === 'all' ? 'all' : String(selectedPageFilter)}
-                  onChange={(e) =>
-                    setSelectedPageFilter(e.target.value === 'all' ? 'all' : Number(e.target.value))
-                  }
-                  className="rounded-xl border px-2.5 py-1.5 text-[11px] font-mono-tech focus:outline-none cursor-pointer whitespace-nowrap shrink-0"
-                  style={{
-                    backgroundColor: 'var(--bg-surface)',
-                    borderColor: 'var(--border-subtle)',
-                    color: 'var(--ink-secondary)',
-                  }}
-                >
-                  <option value="all">All pages ({availablePages.length})</option>
-                  {availablePages.map((p) => (
-                    <option key={p} value={p}>
-                      Page {p}
-                    </option>
-                  ))}
-                </select>
-              )}
-
-              <span className="text-[11px] truncate hidden lg:inline" dir="auto" style={{ color: 'var(--ink-muted)' }}>
-                {doc.chunks.length} passage{doc.chunks.length === 1 ? '' : 's'}
-              </span>
-            </div>
-
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => onChangeSplitMode(splitMode === 'notes' ? 'none' : 'notes')}
-                className="inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-medium cursor-pointer whitespace-nowrap"
-                style={
-                  splitMode === 'notes'
-                    ? {
-                        backgroundColor: 'var(--accent-soft)',
-                        borderColor: 'var(--accent-border)',
-                        color: 'var(--accent)',
-                      }
-                    : {
-                        backgroundColor: 'var(--bg-surface)',
-                        borderColor: 'var(--border-subtle)',
-                        color: 'var(--ink-secondary)',
-                      }
-                }
-              >
-                <NotebookPen className="h-3.5 w-3.5" />
-                <span>Split Notes ({docNotes.length})</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() =>
-                  splitMode === 'pdf'
-                    ? onChangeSplitMode('none')
-                    : onOpenPdfAtPage(currentContextPage)
-                }
-                className="inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-medium cursor-pointer whitespace-nowrap"
-                style={
-                  splitMode === 'pdf'
-                    ? {
-                        backgroundColor: 'var(--accent-soft)',
-                        borderColor: 'var(--accent-border)',
-                        color: 'var(--accent)',
-                      }
-                    : {
-                        backgroundColor: 'var(--bg-surface)',
-                        borderColor: 'var(--border-subtle)',
-                        color: 'var(--ink-secondary)',
-                      }
-                }
-              >
-                <FileSearch className="h-3.5 w-3.5" />
-                <span>{isPdfDoc ? 'Original PDF' : 'Original Source'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={onToggleZen}
-                title="Zen reading mode"
-                className="p-1.5 rounded-xl border cursor-pointer"
-                style={{
-                  backgroundColor: 'var(--bg-surface)',
-                  borderColor: 'var(--border-subtle)',
-                  color: 'var(--ink-muted)',
-                }}
-              >
-                <Maximize2 className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Guided Session Header Slot (Start card or active Session Bar — ONLY when guidedSessions enabled) */}
-        {guidedHeaderSlot}
-
-        {/* Guided Session Overlay Slot (e.g., Wrap-Up view with text hidden) OR Reading Stream */}
+        {/* Guided Session Wrap-Up Overlay (source hidden) OR Pure Reading Stream */}
         {guidedOverlaySlot ? (
           guidedOverlaySlot
         ) : (
@@ -874,13 +714,36 @@ export function ReaderView({
                 </div>
               )}
 
-              {/* Lecture Title & Glossary Ribbon */}
+              {/* Lecture Title, Inline Page Filter & Glossary Ribbon */}
               <header className="space-y-3 pb-4 border-b" style={{ borderColor: 'var(--border-subtle)' }}>
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <span className="eyebrow-spark">Study Reader</span>
-                  <span className="font-mono-tech text-[11px]" style={{ color: 'var(--ink-muted)' }}>
-                    {doc.pageCount} page{doc.pageCount === 1 ? '' : 's'} · {docNotes.filter((n) => n.sourceType !== 'Highlight').length} note{docNotes.filter((n) => n.sourceType !== 'Highlight').length === 1 ? '' : 's'} · {highlightedChunkIds.size} highlighted
-                  </span>
+                  <div className="flex items-center gap-2.5 flex-wrap">
+                    <span className="font-mono-tech text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+                      {doc.pageCount} page{doc.pageCount === 1 ? '' : 's'} · {docNotes.filter((n) => n.sourceType !== 'Highlight').length} note{docNotes.filter((n) => n.sourceType !== 'Highlight').length === 1 ? '' : 's'} · {highlightedChunkIds.size} highlighted
+                    </span>
+                    {availablePages.length > 1 && (
+                      <select
+                        value={selectedPageFilter === 'all' ? 'all' : String(selectedPageFilter)}
+                        onChange={(e) =>
+                          setSelectedPageFilter(e.target.value === 'all' ? 'all' : Number(e.target.value))
+                        }
+                        className="rounded-full border px-2.5 py-0.5 text-[11px] font-mono-tech focus:outline-none cursor-pointer"
+                        style={{
+                          backgroundColor: 'var(--bg-surface)',
+                          borderColor: 'var(--border-subtle)',
+                          color: 'var(--ink-secondary)',
+                        }}
+                      >
+                        <option value="all">All pages ({availablePages.length})</option>
+                        {availablePages.map((p) => (
+                          <option key={p} value={p}>
+                            Page {p}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
                 </div>
                 <h1 className="font-editorial text-3xl sm:text-4xl" dir="auto">
                   {doc.title}
@@ -1211,15 +1074,15 @@ export function ReaderView({
         )}
       </div>
 
-      {/* Resizable Drag Divider + Right Split Pane (Notes OR Original PDF) */}
-      {splitMode !== 'none' && (
+      {/* Resizable Drag Divider + Unified Right Tool Drawer (Outline | Notes | Original Source | Focus & Stuck) */}
+      {splitMode !== 'none' && !guidedOverlaySlot && (
         <>
           <div
             onMouseDown={() => {
               draggingRef.current = true;
               document.body.style.cursor = 'col-resize';
             }}
-            title="Drag to resize split pane"
+            title="Drag to resize tool drawer"
             className="w-1.5 shrink-0 flex items-center justify-center cursor-col-resize border-x hover:opacity-100 opacity-70 transition"
             style={{
               backgroundColor: 'var(--bg-sidebar)',
@@ -1236,7 +1099,23 @@ export function ReaderView({
             }}
             className="shrink-0 flex flex-col min-h-0 overflow-hidden"
           >
-            {splitMode === 'pdf' ? (
+            {splitMode === 'outline' ? (
+              <LectureOutlineDrawer
+                chunks={doc.chunks}
+                selectedChunkId={selectedChunkId}
+                highlightedChunkIds={highlightedChunkIds}
+                notedChunkIds={notedChunkIds}
+                recalledChunkIds={recalledChunkIds}
+                embedded
+                onSelectChunk={(chunkId) => {
+                  setSelectedPageFilter('all');
+                  onJumpToChunk(chunkId);
+                }}
+                onClose={() => onChangeSplitMode('none')}
+              />
+            ) : splitMode === 'focus' ? (
+              focusDrawerSlot ?? null
+            ) : splitMode === 'pdf' ? (
               <div className="flex-1 flex flex-col min-h-0">
                 <div
                   className="px-4 py-2.5 border-b flex items-center justify-between text-xs"
@@ -1317,6 +1196,17 @@ export function ReaderView({
                     >
                       <Plus className="h-3.5 w-3.5" />
                     </button>
+                    {onExpandNotesFull && (
+                      <button
+                        type="button"
+                        onClick={onExpandNotesFull}
+                        title="Expand full Notes studio"
+                        className="p-1.5 rounded-lg cursor-pointer hover:opacity-80"
+                        style={{ color: 'var(--ink-muted)' }}
+                      >
+                        <Maximize2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => onChangeSplitMode('none')}
