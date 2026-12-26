@@ -8,6 +8,12 @@ interface ActiveRecallViewProps {
   sessions: StudySessionDto[];
   onCreateSession: (goal: string, selectedChunkIds: string[]) => Promise<StudySessionDto>;
   onSaveRecall: (sessionId: string, recallText: string) => Promise<StudySessionDto>;
+  onSaveTurningPoint?: (payload: {
+    chunkId: string;
+    pageNumber: number;
+    beforeText: string;
+    afterText: string;
+  }) => Promise<void>;
   onJumpToChunkInReader: (chunkId: string) => void;
 }
 
@@ -17,6 +23,7 @@ export function ActiveRecallView({
   sessions,
   onCreateSession,
   onSaveRecall,
+  onSaveTurningPoint,
   onJumpToChunkInReader,
 }: ActiveRecallViewProps) {
   const [step, setStep] = useState<1 | 2 | 3>(1);
@@ -25,6 +32,14 @@ export function ActiveRecallView({
   const [activeSession, setActiveSession] = useState<StudySessionDto | null>(null);
   const [recallText, setRecallText] = useState('');
   const [busy, setBusy] = useState(false);
+  const [tpBefore, setTpBefore] = useState('');
+  const [tpAfter, setTpAfter] = useState('');
+  const [tpSaved, setTpSaved] = useState(false);
+
+  const recallSessions = useMemo(
+    () => sessions.filter((s) => s.mode === '3_steps' && (!document || s.documentId === document.id)),
+    [sessions, document]
+  );
 
   const selectedChunks = useMemo(() => {
     if (!document) return [];
@@ -302,6 +317,71 @@ export function ActiveRecallView({
               <p dir="auto" className="text-sm leading-relaxed whitespace-pre-wrap pt-2">
                 {activeSession?.recallText || recallText}
               </p>
+
+              {/* Optional Turning Point Capture on Step 3 */}
+              {onSaveTurningPoint && selectedChunks[0] && (
+                <div
+                  className="pt-4 mt-4 border-t space-y-2"
+                  style={{ borderColor: 'var(--border-subtle)' }}
+                >
+                  <div className="text-[11px] font-semibold" style={{ color: 'var(--warm)' }}>
+                    Spotted a mistake? Save a Turning Point (optional)
+                  </div>
+                  <input
+                    type="text"
+                    dir="auto"
+                    value={tpBefore}
+                    onChange={(e) => {
+                      setTpBefore(e.target.value);
+                      setTpSaved(false);
+                    }}
+                    placeholder="What I thought before..."
+                    className="w-full rounded-xl border px-3 py-1.5 text-xs focus:outline-none"
+                    style={{
+                      backgroundColor: 'var(--bg-canvas)',
+                      borderColor: 'var(--border-subtle)',
+                      color: 'var(--ink-primary)',
+                    }}
+                  />
+                  <input
+                    type="text"
+                    dir="auto"
+                    value={tpAfter}
+                    onChange={(e) => {
+                      setTpAfter(e.target.value);
+                      setTpSaved(false);
+                    }}
+                    placeholder="What the lecture actually says..."
+                    className="w-full rounded-xl border px-3 py-1.5 text-xs focus:outline-none"
+                    style={{
+                      backgroundColor: 'var(--bg-canvas)',
+                      borderColor: 'var(--border-subtle)',
+                      color: 'var(--ink-primary)',
+                    }}
+                  />
+                  <button
+                    type="button"
+                    disabled={!tpBefore.trim() || !tpAfter.trim() || tpSaved}
+                    onClick={async () => {
+                      await onSaveTurningPoint({
+                        chunkId: selectedChunks[0].id,
+                        pageNumber: selectedChunks[0].pageNumber,
+                        beforeText: tpBefore.trim(),
+                        afterText: tpAfter.trim(),
+                      });
+                      setTpSaved(true);
+                    }}
+                    className="rounded-full border px-3 py-1 text-[11px] font-medium cursor-pointer disabled:opacity-40"
+                    style={{
+                      backgroundColor: tpSaved ? 'var(--sage-soft)' : 'var(--warm-soft)',
+                      borderColor: tpSaved ? 'var(--sage-border)' : 'var(--warm-border)',
+                      color: tpSaved ? 'var(--sage)' : 'var(--warm)',
+                    }}
+                  >
+                    {tpSaved ? 'Turning Point Saved' : 'Save Turning Point'}
+                  </button>
+                </div>
+              )}
             </div>
 
             <div
@@ -348,31 +428,33 @@ export function ActiveRecallView({
           </section>
         )}
 
-        {/* Recent Recall History */}
-        {sessions.length > 0 && (
+        {/* Recent 3-Step Recall History (Isolated to mode='3_steps' with Resume) */}
+        {recallSessions.length > 0 && (
           <section className="space-y-3 pt-4 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
             <h3 className="text-xs font-semibold uppercase tracking-wider" style={{ color: 'var(--ink-muted)' }}>
-              Recent Recall History ({sessions.length})
+              Recent Recall Sessions ({recallSessions.length})
             </h3>
             <div className="grid sm:grid-cols-2 gap-3">
-              {sessions.slice(0, 6).map((s) => (
+              {recallSessions.slice(0, 6).map((s) => (
                 <button
                   key={s.id}
                   type="button"
                   onClick={() => {
                     setActiveSession(s);
+                    setSelectedIds(s.selectedChunkIds ?? []);
+                    setGoal(s.goal || goal);
                     setRecallText(s.recallText ?? '');
                     setStep(s.recallText ? 3 : 2);
                   }}
                   className="text-left rounded-2xl border p-4 transition cursor-pointer"
                   style={{
                     backgroundColor: 'var(--bg-surface)',
-                    borderColor: 'var(--border-subtle)',
+                    borderColor: activeSession?.id === s.id ? 'var(--sage-border)' : 'var(--border-subtle)',
                   }}
                 >
                   <div className="flex items-center justify-between text-[11px] mb-1">
                     <span className="font-medium" style={{ color: 'var(--sage)' }}>
-                      {s.recallText ? 'Recall Recorded' : 'In Progress'}
+                      {s.recallText ? 'Review Step 3' : 'Resume Step 2'}
                     </span>
                     <span style={{ color: 'var(--ink-muted)' }}>
                       {new Date(s.startedAt).toLocaleDateString()}

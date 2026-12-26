@@ -21,7 +21,7 @@ import { GuidedSessionStart } from './components/reader/GuidedSessionStart';
 import { GuidedSessionWrapUp } from './components/reader/GuidedSessionWrapUp';
 import { SettingsView } from './components/SettingsView';
 import { Sidebar } from './components/Sidebar';
-import { TechniquesView } from './components/TechniquesView';
+import { TechniquesView, type TechniqueKind } from './components/TechniquesView';
 import { useAiPreferences } from './context/AiPreferencesContext';
 import { useAuth } from './context/AuthContext';
 import { useTheme } from './context/ThemeContext';
@@ -63,6 +63,7 @@ export default function App() {
 
   const [activeView, setActiveView] = useState<AppView>('dashboard');
   const [lectureTab, setLectureTab] = useState<LectureTab>('reader');
+  const [initialTechnique, setInitialTechnique] = useState<TechniqueKind>('recall');
 
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [zenMode, setZenMode] = useState(false);
@@ -705,6 +706,7 @@ export default function App() {
           onOpenCommandPalette={() => setPaletteOpen(true)}
           onSelectProject={(id) => {
             setSelectedProjectId(id);
+            setInitialTechnique('recall');
             setActiveView('course');
             setLectureTab('reader');
           }}
@@ -984,8 +986,10 @@ export default function App() {
                 document={selectedDocument}
                 notes={notes}
                 sessions={sessions}
+                initialTechnique={initialTechnique}
                 onCreateSession={handleCreateSession}
                 onSaveRecall={handleSaveRecall}
+                onSaveTurningPoint={handleSaveTurningPoint}
                 onSaveManualFlashcard={({ chunk, front, back }) =>
                   handleSaveNote({
                     chunk,
@@ -994,6 +998,7 @@ export default function App() {
                     sourcePageNumber: chunk.pageNumber,
                     language: /[\u0600-\u06FF]/.test(back) ? 'ar' : 'en',
                     sourceType: 'GlossaryTerm',
+                    inReviewQueue: true,
                   })
                 }
                 onJumpToChunkInReader={(chunkId, pageNumber) => {
@@ -1003,6 +1008,7 @@ export default function App() {
                   setLectureTab('reader');
                 }}
                 onQuizAttemptSaved={() => void refreshDashboard()}
+                onReviewCompleted={() => void refreshDashboard()}
               />
             )}
           </>

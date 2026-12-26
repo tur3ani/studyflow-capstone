@@ -6,15 +6,16 @@ import {
   GitBranch,
   HelpCircle,
   Layers,
+  Lightbulb,
   Loader2,
   Plus,
-  RotateCcw,
   Sparkles,
   XCircle,
 } from 'lucide-react';
 import { api } from '../api/client';
 import { useAiPreferences } from '../context/AiPreferencesContext';
 import type {
+  ConfidenceLevel,
   DocumentChunkDto,
   DocumentDetailDto,
   QuizQuestionDto,
@@ -24,15 +25,22 @@ import type {
 import { ActiveRecallView } from './ActiveRecallView';
 import { ConstellationBrain } from './ConstellationBrain';
 
-type TechniqueKind = 'recall' | 'quizzes' | 'mindmap' | 'flashcards';
+export type TechniqueKind = 'recall' | 'quizzes' | 'mindmap' | 'flashcards';
 
 interface TechniquesViewProps {
   projectId: string | null;
   document: DocumentDetailDto | null;
   notes: StudyNoteDto[];
   sessions: StudySessionDto[];
+  initialTechnique?: TechniqueKind;
   onCreateSession: (goal: string, selectedChunkIds: string[]) => Promise<StudySessionDto>;
   onSaveRecall: (sessionId: string, recallText: string) => Promise<StudySessionDto>;
+  onSaveTurningPoint: (payload: {
+    chunkId: string;
+    pageNumber: number;
+    beforeText: string;
+    afterText: string;
+  }) => Promise<void>;
   onSaveManualFlashcard: (payload: {
     chunk: DocumentChunkDto;
     front: string;
@@ -40,6 +48,7 @@ interface TechniquesViewProps {
   }) => Promise<void>;
   onJumpToChunkInReader: (chunkId: string, pageNumber?: number) => void;
   onQuizAttemptSaved: () => void;
+  onReviewCompleted: () => void;
 }
 
 export function TechniquesView({
@@ -47,14 +56,23 @@ export function TechniquesView({
   document: doc,
   notes,
   sessions,
+  initialTechnique,
   onCreateSession,
   onSaveRecall,
+  onSaveTurningPoint,
   onSaveManualFlashcard,
   onJumpToChunkInReader,
   onQuizAttemptSaved,
+  onReviewCompleted,
 }: TechniquesViewProps) {
   const { canUseAiQuiz } = useAiPreferences();
-  const [activeTechnique, setActiveTechnique] = useState<TechniqueKind>('recall');
+  const [activeTechnique, setActiveTechnique] = useState<TechniqueKind>(initialTechnique ?? 'recall');
+
+  useEffect(() => {
+    if (initialTechnique) {
+      setActiveTechnique(initialTechnique);
+    }
+  }, [initialTechnique]);
 
   // --- Quizzes State (Non-AI Manual Authoring First + Optional AI Drafts) ---
   const [questions, setQuestions] = useState<QuizQuestionDto[]>([]);
@@ -78,15 +96,52 @@ export function TechniquesView({
   // --- Mind Map State ---
   const [selectedMapChunkId, setSelectedMapChunkId] = useState<string | null>(null);
 
-  // --- Flashcards State (Manual Card Builder + Note/Highlight Deck) ---
+  // --- Durable Flashcards & Due Review State ---
+  const [dueCards, setDueCards] = useState<StudyNoteDto[]>([]);
+  const [totalEligibleCards, setTotalEligibleCards] = useState(0);
+  const [loadingQueue, setLoadingQueue] = useState(false);
+  const [onlyActiveLectureCards, setOnlyActiveLectureCards] = useState(false);
   const [cardIndex, setCardIndex] = useState(0);
-  const [flipped, setFlipped] = useState(false);
-  const [masteredCardIds, setMasteredCardIds] = useState<Set<string>>(() => new Set());
+  const [selectedConfidence, setSelectedConfidence] = useState<ConfidenceLevel | null>(null);
+  const [showHookHint, setShowHookHint] = useState(false);
+  const [missedCardForHook, setMissedCardForHook] = useState<StudyNoteDto | null>(null);
+  const [hookDraft, setHookDraft] = useState('');
+  const [submittingReview, setSubmittingReview] = useState(false);
   const [showCardBuilder, setShowCardBuilder] = useState(false);
   const [cardFront, setCardFront] = useState('');
   const [cardBack, setCardBack] = useState('');
   const [cardChunkId, setCardChunkId] = useState('');
   const [savingCard, setSavingCard] = useState(false);
+  const [savingPreviewId, setSavingPreviewId] = useState<string | null>(null);
+
+  const loadReviewQueue = async () => {
+    if (!projectId) {
+      setDueCards([]);
+      setTotalEligibleCards(0);
+      return;
+    }
+    setLoadingQueue(true);
+    try {
+      const res = await api.getReviewQueue(
+        projectId,
+        onlyActiveLectureCards ? doc?.id : undefined
+      );
+      setDueCards(res.dueCards);
+      setTotalEligibleCards(res.totalEligibleCount);
+      setCardIndex(0);
+      setSelectedConfidence(null);
+      setShowHookHint(false);
+    } catch {
+      setDueCards([]);
+    } finally {
+      setLoadingQueue(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadReviewQueue();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId, doc?.id, onlyActiveLectureCards, notes.length]);
 
   useEffect(() => {
     if (!doc) {
@@ -97,8 +152,6 @@ export function TechniquesView({
     setSelectedMapChunkId(firstChunkId || null);
     setQChunkId(firstChunkId);
     setCardChunkId(firstChunkId);
-    setCardIndex(0);
-    setFlipped(false);
 
     setLoadingQuiz(true);
     api
@@ -108,39 +161,19 @@ export function TechniquesView({
       .finally(() => setLoadingQuiz(false));
   }, [doc?.id]);
 
-  // Build Flashcard Deck from Student Glossary Terms, Saved Notes & Key Passages (100% Non-AI)
-  const flashcardDeck = useMemo(() => {
-    const docNotes = notes.filter((n) => !doc || n.documentId === doc.id);
-    const fromNotes = docNotes.map((n) => ({
-      id: `note-${n.id}`,
-      front: n.title,
-      back: n.contentMarkdown,
-      pageNumber: n.sourcePageNumber ?? 1,
-      chunkId: n.chunkId ?? null,
-      origin:
-        n.sourceType === 'GlossaryTerm'
-          ? 'Your Flashcard / Term'
-          : n.sourceType === 'Highlight'
-            ? 'Your Highlight'
-            : 'Your Note',
-      isRtl: n.language === 'ar',
-    }));
-
-    const fromChunks = (doc?.chunks ?? [])
+  // Practice-only lecture preview cards (never auto-saved unless student clicks "Save as Card")
+  const practicePreviewCards = useMemo(() => {
+    return (doc?.chunks ?? [])
       .filter((c) => !c.needsOcr)
       .slice(0, 6)
       .map((c) => ({
-        id: `chunk-${c.id}`,
+        chunk: c,
+        id: `preview-${c.id}`,
         front: c.heading || `Recall Page ${c.pageNumber} · Passage #${c.chunkIndex}`,
         back: c.content,
         pageNumber: c.pageNumber,
-        chunkId: c.id,
-        origin: `Lecture p.${c.pageNumber}`,
-        isRtl: false,
       }));
-
-    return fromNotes.length > 0 ? [...fromNotes, ...fromChunks.slice(0, 3)] : fromChunks;
-  }, [notes, doc]);
+  }, [doc]);
 
   const notedChunkIds = useMemo(
     () => new Set(notes.filter((n) => n.documentId === doc?.id && n.chunkId).map((n) => n.chunkId!)),
@@ -235,9 +268,58 @@ export function TechniquesView({
       setCardBack('');
       setShowCardBuilder(false);
       setCardIndex(0);
-      setFlipped(false);
+      setSelectedConfidence(null);
+      await loadReviewQueue();
     } finally {
       setSavingCard(false);
+    }
+  };
+
+  const handleRecordCardReview = async (card: StudyNoteDto, wasCorrect: boolean) => {
+    if (!selectedConfidence) return;
+    setSubmittingReview(true);
+    try {
+      const updated = await api.reviewNote(card.id, {
+        confidence: selectedConfidence,
+        wasCorrect,
+      });
+      onReviewCompleted();
+
+      if (!wasCorrect) {
+        setMissedCardForHook(updated);
+        setHookDraft(updated.memoryHook ?? '');
+      } else {
+        setMissedCardForHook(null);
+        setDueCards((prev) => prev.filter((c) => c.id !== card.id));
+        setCardIndex(0);
+        setSelectedConfidence(null);
+        setShowHookHint(false);
+      }
+    } finally {
+      setSubmittingReview(false);
+    }
+  };
+
+  const handleSaveMemoryHookAndContinue = async () => {
+    if (!missedCardForHook) return;
+    setSubmittingReview(true);
+    try {
+      if (hookDraft.trim() !== (missedCardForHook.memoryHook ?? '')) {
+        await api.reviewNote(missedCardForHook.id, {
+          confidence: (selectedConfidence ?? 'shaky'),
+          wasCorrect: false,
+          memoryHook: hookDraft.trim(),
+        });
+        onReviewCompleted();
+      }
+      setDueCards((prev) => prev.filter((c) => c.id !== missedCardForHook.id));
+      setMissedCardForHook(null);
+      setHookDraft('');
+      setCardIndex(0);
+      setSelectedConfidence(null);
+      setShowHookHint(false);
+    } finally {
+      setSubmittingReview(false);
     }
   };
 
@@ -248,7 +330,7 @@ export function TechniquesView({
     { id: 'flashcards', label: 'Flashcards', icon: Layers },
   ];
 
-  const currentCard = flashcardDeck[cardIndex] ?? null;
+  const currentDueCard = dueCards[cardIndex] ?? dueCards[0] ?? null;
   const selectedMapChunk =
     doc?.chunks.find((c) => c.id === selectedMapChunkId) ?? doc?.chunks[0] ?? null;
 
@@ -304,6 +386,7 @@ export function TechniquesView({
           sessions={sessions}
           onCreateSession={onCreateSession}
           onSaveRecall={onSaveRecall}
+          onSaveTurningPoint={onSaveTurningPoint}
           onJumpToChunkInReader={(chunkId) => onJumpToChunkInReader(chunkId)}
         />
       )}
@@ -791,28 +874,40 @@ export function TechniquesView({
         </div>
       )}
 
-      {/* Technique 4: Manual Flashcards + Notes Deck (100% Non-AI) */}
+      {/* Technique 4: Durable Spaced Flashcards, Confidence Calibration & Memory Hooks */}
       {activeTechnique === 'flashcards' && (
         <div className="flex-1 overflow-y-auto px-6 py-10 flex flex-col items-center">
           <div className="w-full max-w-xl space-y-5">
-            <div className="flex items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h2 className="font-editorial text-2xl font-medium">Flashcards</h2>
-                <p className="text-xs" style={{ color: 'var(--ink-muted)' }}>
-                  Built from your own flashcards, glossary terms, highlights, and lecture notes
+                <h2 className="font-editorial text-2xl font-medium">Flashcards & Spaced Review</h2>
+                <p className="text-xs mt-0.5" style={{ color: 'var(--ink-muted)' }}>
+                  {dueCards.length} due now · {totalEligibleCards} total scheduled card
+                  {totalEligibleCards === 1 ? '' : 's'}
                 </p>
               </div>
-              {doc && (
-                <button
-                  type="button"
-                  onClick={() => setShowCardBuilder((v) => !v)}
-                  className="inline-flex items-center gap-1 rounded-xl px-3.5 py-2 text-xs font-medium text-white cursor-pointer"
-                  style={{ backgroundColor: 'var(--accent)' }}
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  New Card
-                </button>
-              )}
+              <div className="flex items-center gap-2">
+                {doc && (
+                  <label className="flex items-center gap-1.5 text-[11px] cursor-pointer" style={{ color: 'var(--ink-secondary)' }}>
+                    <input
+                      type="checkbox"
+                      checked={onlyActiveLectureCards}
+                      onChange={(e) => setOnlyActiveLectureCards(e.target.checked)}
+                    />
+                    Active lecture only
+                  </label>
+                )}
+                {doc && (
+                  <button
+                    type="button"
+                    onClick={() => setShowCardBuilder((v) => !v)}
+                    className="btn-iris inline-flex items-center gap-1 px-3.5 py-1.5 text-xs cursor-pointer"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    New Card
+                  </button>
+                )}
+              </div>
             </div>
 
             {showCardBuilder && doc && (
@@ -880,116 +975,302 @@ export function TechniquesView({
                   <button
                     type="submit"
                     disabled={savingCard}
-                    className="rounded-xl px-4 py-1.5 text-xs font-medium text-white cursor-pointer"
+                    className="rounded-full px-4 py-1.5 text-xs font-medium text-white cursor-pointer"
                     style={{ backgroundColor: 'var(--sage)' }}
                   >
-                    {savingCard ? 'Saving...' : 'Add to Deck'}
+                    {savingCard ? 'Saving...' : 'Add to Queue'}
                   </button>
                 </div>
               </form>
             )}
 
-            {!currentCard ? (
-              <div
-                className="rounded-3xl border border-dashed p-10 text-center text-xs"
-                style={{ borderColor: 'var(--border-strong)', color: 'var(--ink-muted)' }}
-              >
-                Add a flashcard above or save notes & highlights while reading to populate your deck.
+            {loadingQueue ? (
+              <div className="py-12 flex items-center justify-center gap-2 text-xs" style={{ color: 'var(--ink-muted)' }}>
+                <Loader2 className="h-4 w-4 animate-spin" style={{ color: 'var(--accent)' }} />
+                Loading due cards...
               </div>
-            ) : (
+            ) : missedCardForHook ? (
+              /* Memory Hook prompt shown smoothly after a missed card */
+              <div
+                className="rounded-3xl border p-6 space-y-4"
+                style={{
+                  backgroundColor: 'var(--bg-surface)',
+                  borderColor: 'var(--warm-border)',
+                }}
+              >
+                <div className="flex items-center gap-2 text-xs font-semibold" style={{ color: 'var(--warm)' }}>
+                  <Lightbulb className="h-4 w-4" />
+                  <span>Add a Memory Hook (Optional)</span>
+                </div>
+                <p className="text-xs leading-relaxed" style={{ color: 'var(--ink-secondary)' }}>
+                  Rereading the same words rarely sticks on a card that slipped. Attach an analogy,
+                  mental image, or place — you will see this cue before revealing the answer next time.
+                </p>
+                <div className="rounded-xl border p-3 text-xs" style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-subtle)' }}>
+                  <div className="font-semibold" dir="auto">{missedCardForHook.title}</div>
+                  <div className="mt-1 line-clamp-2" dir="auto" style={{ color: 'var(--ink-secondary)' }}>
+                    {missedCardForHook.contentMarkdown}
+                  </div>
+                </div>
+                <input
+                  type="text"
+                  dir="auto"
+                  value={hookDraft}
+                  onChange={(e) => setHookDraft(e.target.value)}
+                  placeholder="e.g. Picture a rubber band stretching & snapping back for Elasticity..."
+                  className="w-full rounded-xl border px-3 py-2 text-xs focus:outline-none"
+                  style={{
+                    backgroundColor: 'var(--bg-canvas)',
+                    borderColor: 'var(--border-subtle)',
+                    color: 'var(--ink-primary)',
+                  }}
+                />
+                <div className="flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    disabled={submittingReview}
+                    onClick={() => {
+                      setHookDraft('');
+                      void handleSaveMemoryHookAndContinue();
+                    }}
+                    className="px-3 py-1.5 text-xs cursor-pointer"
+                    style={{ color: 'var(--ink-muted)' }}
+                  >
+                    Skip
+                  </button>
+                  <button
+                    type="button"
+                    disabled={submittingReview}
+                    onClick={() => void handleSaveMemoryHookAndContinue()}
+                    className="btn-iris px-4 py-1.5 text-xs cursor-pointer disabled:opacity-50"
+                  >
+                    {submittingReview ? 'Saving...' : 'Save Hook & Next Card'}
+                  </button>
+                </div>
+              </div>
+            ) : currentDueCard ? (
               <>
                 <div className="flex items-center justify-between text-xs" style={{ color: 'var(--ink-muted)' }}>
                   <span>
-                    Card {cardIndex + 1} of {flashcardDeck.length} · {currentCard.origin}
+                    Due card {cardIndex + 1} of {dueCards.length} ·{' '}
+                    {currentDueCard.documentTitle || 'Course Card'}
                   </span>
-                  <span>{masteredCardIds.size} mastered this session</span>
+                  <span className="font-mono-tech">
+                    Reviewed {currentDueCard.reviewCount}×
+                  </span>
                 </div>
 
                 <div
-                  onClick={() => setFlipped((v) => !v)}
-                  className="min-h-[270px] rounded-3xl border p-8 flex flex-col justify-between cursor-pointer transition shadow-sm"
+                  className="min-h-[280px] rounded-3xl border p-7 flex flex-col justify-between transition"
                   style={{
                     backgroundColor: 'var(--bg-surface)',
-                    borderColor: flipped ? 'var(--accent-border)' : 'var(--border-subtle)',
+                    borderColor: selectedConfidence ? 'var(--accent-border)' : 'var(--border-subtle)',
                   }}
                 >
                   <div className="flex items-center justify-between text-[11px]">
                     <span
-                      className="font-mono-tech px-2 py-0.5 rounded-full"
+                      className="font-mono-tech px-2.5 py-0.5 rounded-full"
                       style={{
-                        backgroundColor: flipped ? 'var(--sage-soft)' : 'var(--accent-soft)',
-                        color: flipped ? 'var(--sage)' : 'var(--accent)',
+                        backgroundColor: selectedConfidence ? 'var(--sage-soft)' : 'var(--accent-soft)',
+                        color: selectedConfidence ? 'var(--sage)' : 'var(--accent)',
                       }}
                     >
-                      {flipped ? 'Answer' : 'Prompt — Click to Flip'}
+                      {selectedConfidence
+                        ? `Answer (Confidence: ${selectedConfidence})`
+                        : 'Recall first — pick how sure you are to reveal'}
                     </span>
                     <span className="font-mono-tech" style={{ color: 'var(--ink-muted)' }}>
-                      Page {currentCard.pageNumber}
+                      p.{currentDueCard.sourcePageNumber ?? 1}
                     </span>
                   </div>
 
-                  <div
-                    dir={currentCard.isRtl ? 'rtl' : 'auto'}
-                    className={
-                      flipped
-                        ? 'text-sm leading-relaxed whitespace-pre-wrap my-6 max-h-56 overflow-y-auto'
-                        : 'font-editorial text-2xl font-medium text-center my-8'
-                    }
-                  >
-                    {flipped ? currentCard.back : currentCard.front}
+                  <div className="my-6 space-y-4">
+                    <div
+                      dir={currentDueCard.language === 'ar' ? 'rtl' : 'auto'}
+                      className="font-editorial text-2xl font-medium text-center"
+                    >
+                      {currentDueCard.title}
+                    </div>
+
+                    {/* Optional Memory Hook Cue before revealing */}
+                    {!selectedConfidence && currentDueCard.memoryHook && (
+                      <div className="text-center">
+                        {showHookHint ? (
+                          <div
+                            className="inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs"
+                            style={{
+                              backgroundColor: 'var(--warm-soft)',
+                              borderColor: 'var(--warm-border)',
+                              color: 'var(--warm)',
+                            }}
+                          >
+                            <Lightbulb className="h-3.5 w-3.5 shrink-0" />
+                            <span dir="auto">{currentDueCard.memoryHook}</span>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setShowHookHint(true)}
+                            className="inline-flex items-center gap-1 text-[11px] underline cursor-pointer"
+                            style={{ color: 'var(--warm)' }}
+                          >
+                            <Lightbulb className="h-3 w-3" />
+                            Show my memory hook
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Revealed Back */}
+                    {selectedConfidence && (
+                      <div
+                        dir={currentDueCard.language === 'ar' ? 'rtl' : 'auto'}
+                        className="rounded-2xl border p-4 text-sm leading-relaxed whitespace-pre-wrap max-h-56 overflow-y-auto"
+                        style={{
+                          backgroundColor: 'var(--bg-elevated)',
+                          borderColor: 'var(--border-subtle)',
+                          color: 'var(--ink-primary)',
+                        }}
+                      >
+                        {currentDueCard.contentMarkdown}
+                      </div>
+                    )}
                   </div>
 
                   <div className="flex items-center justify-between text-[11px]" style={{ color: 'var(--ink-muted)' }}>
-                    <span className="inline-flex items-center gap-1">
-                      <RotateCcw className="h-3 w-3" />
-                      Tap card to flip
+                    <span>
+                      {currentDueCard.tags?.map((t) => `#${t}`).join(' ')}
                     </span>
-                    {currentCard.chunkId && (
+                    {currentDueCard.chunkId && (
                       <button
                         type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onJumpToChunkInReader(currentCard.chunkId!, currentCard.pageNumber);
-                        }}
+                        onClick={() =>
+                          onJumpToChunkInReader(
+                            currentDueCard.chunkId!,
+                            currentDueCard.sourcePageNumber ?? 1
+                          )
+                        }
                         className="underline font-medium cursor-pointer"
                         style={{ color: 'var(--accent)' }}
                       >
-                        Check Source p.{currentCard.pageNumber}
+                        Check Source p.{currentDueCard.sourcePageNumber ?? 1}
                       </button>
                     )}
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between gap-3">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setFlipped(false);
-                      setCardIndex((i) => (i - 1 + flashcardDeck.length) % flashcardDeck.length);
-                    }}
-                    className="rounded-xl border px-4 py-2 text-xs font-medium cursor-pointer"
-                    style={{
-                      backgroundColor: 'var(--bg-surface)',
-                      borderColor: 'var(--border-subtle)',
-                    }}
-                  >
-                    ← Previous
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMasteredCardIds((prev) => new Set(prev).add(currentCard.id));
-                      setFlipped(false);
-                      setCardIndex((i) => (i + 1) % flashcardDeck.length);
-                    }}
-                    className="rounded-xl px-5 py-2 text-xs font-medium text-white cursor-pointer"
-                    style={{ backgroundColor: 'var(--sage)' }}
-                  >
-                    Got It · Next →
-                  </button>
-                </div>
+                {/* Confidence Reveal Buttons OR Outcome Rating */}
+                {!selectedConfidence ? (
+                  <div className="space-y-2">
+                    <div className="text-center text-[11px]" style={{ color: 'var(--ink-muted)' }}>
+                      How sure are you? (Tap to reveal answer)
+                    </div>
+                    <div className="grid grid-cols-3 gap-2.5">
+                      {(
+                        [
+                          ['sure', 'Sure', 'var(--sage-soft)', 'var(--sage-border)', 'var(--sage)'],
+                          ['shaky', 'Shaky', 'var(--warm-soft)', 'var(--warm-border)', 'var(--warm)'],
+                          ['guessing', 'Guessing', 'var(--bg-surface)', 'var(--border-strong)', 'var(--ink-secondary)'],
+                        ] as const
+                      ).map(([level, label, bg, border, fg]) => (
+                        <button
+                          key={level}
+                          type="button"
+                          onClick={() => setSelectedConfidence(level)}
+                          className="rounded-2xl border py-2.5 text-xs font-semibold cursor-pointer transition hover:opacity-90"
+                          style={{ backgroundColor: bg, borderColor: border, color: fg }}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 gap-3">
+                    <button
+                      type="button"
+                      disabled={submittingReview}
+                      onClick={() => void handleRecordCardReview(currentDueCard, false)}
+                      className="rounded-2xl border py-2.5 text-xs font-semibold cursor-pointer disabled:opacity-50"
+                      style={{
+                        backgroundColor: 'var(--danger-soft)',
+                        borderColor: 'var(--danger)',
+                        color: 'var(--danger)',
+                      }}
+                    >
+                      Missed It (Review Soon)
+                    </button>
+                    <button
+                      type="button"
+                      disabled={submittingReview}
+                      onClick={() => void handleRecordCardReview(currentDueCard, true)}
+                      className="rounded-2xl py-2.5 text-xs font-semibold text-white cursor-pointer disabled:opacity-50"
+                      style={{ backgroundColor: 'var(--sage)' }}
+                    >
+                      Got It (Schedule Next)
+                    </button>
+                  </div>
+                )}
               </>
+            ) : (
+              <div
+                className="rounded-3xl border border-dashed p-8 text-center space-y-2"
+                style={{ borderColor: 'var(--border-strong)' }}
+              >
+                <CheckCircle2 className="h-7 w-7 mx-auto" style={{ color: 'var(--sage)' }} />
+                <div className="font-editorial text-xl">All caught up for now</div>
+                <p className="text-xs max-w-sm mx-auto" style={{ color: 'var(--ink-muted)' }}>
+                  No scheduled flashcards are due right now. Create a card above, toggle{' '}
+                  <strong>Add to Flashcards</strong> on any note in Notes, or save one from a
+                  lecture passage below.
+                </p>
+              </div>
+            )}
+
+            {/* Practice-Only Lecture Passage Previews (Explicit Save as Card) */}
+            {practicePreviewCards.length > 0 && (
+              <div className="pt-4 border-t space-y-2.5" style={{ borderColor: 'var(--border-subtle)' }}>
+                <div className="text-[11px] font-semibold uppercase tracking-wider" style={{ color: 'var(--ink-muted)' }}>
+                  Practice Previews from Active Lecture (not saved until you add them)
+                </div>
+                <div className="grid sm:grid-cols-2 gap-2.5">
+                  {practicePreviewCards.slice(0, 4).map((p) => (
+                    <div
+                      key={p.id}
+                      className="rounded-2xl border p-3.5 space-y-2"
+                      style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+                    >
+                      <div className="text-xs font-semibold line-clamp-1" dir="auto">
+                        {p.front}
+                      </div>
+                      <p className="text-[11px] line-clamp-2" dir="auto" style={{ color: 'var(--ink-secondary)' }}>
+                        {p.back}
+                      </p>
+                      <button
+                        type="button"
+                        disabled={savingPreviewId === p.id}
+                        onClick={async () => {
+                          setSavingPreviewId(p.id);
+                          try {
+                            await onSaveManualFlashcard({
+                              chunk: p.chunk,
+                              front: p.front,
+                              back: p.back.slice(0, 400),
+                            });
+                            await loadReviewQueue();
+                          } finally {
+                            setSavingPreviewId(null);
+                          }
+                        }}
+                        className="text-[11px] font-medium underline cursor-pointer disabled:opacity-50"
+                        style={{ color: 'var(--accent)' }}
+                      >
+                        {savingPreviewId === p.id ? 'Saving...' : '+ Save as Card'}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
             )}
           </div>
         </div>
