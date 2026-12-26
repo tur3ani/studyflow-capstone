@@ -8,6 +8,8 @@ import {
   FileSearch,
   Layers,
   NotebookPen,
+  PanelLeftClose,
+  PanelLeftOpen,
   PenLine,
   Plus,
   Save,
@@ -85,6 +87,7 @@ export function NotesView({
   const [togglingCard, setTogglingCard] = useState(false);
   const [creatingNote, setCreatingNote] = useState(false);
   const [savedToast, setSavedToast] = useState(false);
+  const [listCollapsed, setListCollapsed] = useState(false);
 
   useEffect(() => {
     if (initialSelectedNoteId) {
@@ -242,14 +245,15 @@ export function NotesView({
 
   return (
     <div className="flex-1 flex min-h-0 overflow-hidden">
-      {/* Left Master List (compact width so the editor stays spacious at 1280px) */}
-      <aside
-        className="w-64 xl:w-72 shrink-0 border-r flex flex-col"
-        style={{
-          backgroundColor: 'var(--bg-elevated)',
-          borderColor: 'var(--border-subtle)',
-        }}
-      >
+      {/* Left Master List (collapsible + compact width so the editor stays wide and readable) */}
+      {!listCollapsed && (
+        <aside
+          className="w-56 xl:w-64 shrink-0 border-r flex flex-col"
+          style={{
+            backgroundColor: 'var(--bg-elevated)',
+            borderColor: 'var(--border-subtle)',
+          }}
+        >
         <div className="p-3 border-b space-y-2.5" style={{ borderColor: 'var(--border-subtle)' }}>
           <div className="flex items-center gap-1.5">
             <div
@@ -400,13 +404,28 @@ export function NotesView({
           })}
         </div>
       </aside>
+      )}
 
       {/* Right Editorial Note Editor / Preview */}
       {selectedNote ? (
-        <main className="flex-1 flex flex-col min-w-0 overflow-y-auto px-6 lg:px-10 py-7">
+        <main className="flex-1 flex flex-col min-w-0 overflow-y-auto px-5 lg:px-8 py-6">
           <div className="max-w-3xl mx-auto w-full space-y-5">
-            {/* Top Bar: Source Anchor + Edit/Preview + Instant Flashcards Bridge + Save */}
+            {/* Top Bar: List Toggle + Source Anchor + Edit/Preview + Instant Flashcards Bridge + Save */}
             <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => setListCollapsed((v) => !v)}
+                  title={listCollapsed ? 'Show notes list' : 'Expand editor (hide notes list)'}
+                  className="p-1.5 rounded-lg border cursor-pointer shrink-0"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: 'var(--border-subtle)',
+                    color: 'var(--ink-muted)',
+                  }}
+                >
+                  {listCollapsed ? <PanelLeftOpen className="h-3.5 w-3.5" /> : <PanelLeftClose className="h-3.5 w-3.5" />}
+                </button>
               {selectedNote.documentId ? (
                 <div
                   className="inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs min-w-0"
@@ -442,6 +461,7 @@ export function NotesView({
                   Standalone Note
                 </span>
               )}
+              </div>
 
               <div className="flex flex-wrap items-center gap-1.5">
                 {/* Edit / Preview Switcher */}

@@ -127,7 +127,7 @@ export function AuthPage() {
             </h2>
             <p className="text-airy text-sm mt-2" style={{ color: 'var(--ink-muted)' }}>
               {mode === 'register'
-                ? 'Starts with a clean Cloud Computing starter course and Pure Study mode enabled.'
+                ? 'Starts with a clean starter course — switch between Pure Study and optional AI anytime.'
                 : 'Sign in to reopen your courses, highlights, notes, and recall history.'}
             </p>
           </div>
@@ -186,7 +186,7 @@ export function AuthPage() {
                   autoComplete="name"
                   value={displayName}
                   onChange={(e) => setDisplayName(e.target.value)}
-                  placeholder="Alex Rivera"
+                  placeholder="Your full name"
                   className="w-full rounded-2xl border px-4 py-3 text-sm focus:outline-none transition"
                   style={{
                     backgroundColor: 'var(--bg-canvas)',

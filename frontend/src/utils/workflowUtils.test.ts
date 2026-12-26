@@ -188,10 +188,10 @@ describe('resolveProjectLoadTarget (Finding #1 — Cross-course deep-link preser
 describe('extractFirstSentence & formatLocalDateIso (QA Polish)', () => {
   it('extractFirstSentence stops at sentence boundary without cutting mid-word', () => {
     const paragraph =
-      'Elasticity is the degree to which a cloud system adapts to workload changes automatically. Unlike static provisioning, it shrinks capacity when traffic drops.';
+      'Elasticity is the degree to which a cloud system adapts to workload changes by provisioning and de-provisioning compute resources automatically, such that at each point in time the available resources match the current demand as closely as possible. Unlike static provisioning, it shrinks capacity when traffic drops.';
     assert.equal(
       extractFirstSentence(paragraph),
-      'Elasticity is the degree to which a cloud system adapts to workload changes automatically.'
+      'Elasticity is the degree to which a cloud system adapts to workload changes by provisioning and de-provisioning compute resources automatically, such that at each point in time the available resources match the current demand as closely as possible.'
     );
 
     const longNoPunct = 'word '.repeat(60).trim();

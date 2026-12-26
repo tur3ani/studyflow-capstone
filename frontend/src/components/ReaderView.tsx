@@ -167,7 +167,7 @@ export function ReaderView({
   const [pdfError, setPdfError] = useState<string | null>(null);
 
   // Resizable right split pane width
-  const [splitPercent, setSplitPercent] = useState(42);
+  const [splitPercent, setSplitPercent] = useState(38);
   const splitContainerRef = useRef<HTMLDivElement>(null);
   const draggingRef = useRef(false);
 
@@ -453,7 +453,7 @@ export function ReaderView({
     end?: number
   ) => {
     setFloatingSel(null);
-    const quoteText = selectedQuote?.trim() || extractFirstSentence(chunk.content, 220);
+    const quoteText = selectedQuote?.trim() || extractFirstSentence(chunk.content, 340);
     const offsets = resolveHighlightOffsets(chunk.content, quoteText, start, end);
 
     const existingCount = (highlightsByChunk.get(chunk.id) ?? []).length;
@@ -1114,10 +1114,10 @@ export function ReaderView({
                 })}
               </div>
 
-              {/* Organic End-of-Lecture Bridge: invites the natural next step based on what you actually did */}
+              {/* Organic End-of-Lecture Bridge: stacked layout so text & buttons never squish or clip */}
               {!zenMode && visibleChunks.length > 0 && (
                 <section
-                  className="mt-8 rounded-3xl border p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                  className="mt-8 rounded-3xl border p-6 space-y-4"
                   style={{
                     backgroundColor: 'var(--bg-surface)',
                     borderColor: 'var(--border-subtle)',
@@ -1138,14 +1138,14 @@ export function ReaderView({
                           ? `Try closed-book recall on the ${new Set([...notedChunkIds, ...highlightedChunkIds]).size} passage${new Set([...notedChunkIds, ...highlightedChunkIds]).size === 1 ? '' : 's'} you touched`
                           : 'Turn passive reading into active recall'}
                     </h3>
-                    <p className="text-xs" style={{ color: 'var(--ink-secondary)' }}>
+                    <p className="text-xs leading-relaxed" style={{ color: 'var(--ink-secondary)' }}>
                       {hasActiveGuidedSession
                         ? 'Hide the text, write a quick summary from memory, and pick when to return.'
                         : 'Testing yourself right after reading builds far stronger retention than rereading.'}
                     </p>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <div className="flex flex-wrap items-center gap-2">
                     {hasActiveGuidedSession && onOpenWrapUp ? (
                       <button
                         type="button"

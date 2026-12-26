@@ -265,6 +265,7 @@ export default function App() {
 
   const handleSelectDocument = async (documentId: string) => {
     try {
+      setWrapUpSession(null);
       const detail = await api.getDocument(documentId);
       setSelectedDocument(detail);
       setSelectedChunkId(detail.chunks[0]?.id ?? null);
@@ -399,6 +400,7 @@ export default function App() {
     targetTab: LectureTab = 'reader',
     targetTechnique: TechniqueKind = 'recall'
   ) => {
+    setWrapUpSession(null);
     setInitialTechnique(targetTechnique);
     setActiveView('course');
     setLectureTab(targetTab);

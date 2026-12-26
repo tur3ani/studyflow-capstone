@@ -155,8 +155,8 @@ public sealed partial class MockAiServiceClient : IAiServiceClient
             var previewSnippet = Truncate(request.PassageText, 190);
             var modeHeader = request.Mode switch
             {
-                "explain_term" => $"**تعريف المصطلح (`{primaryTerm}`):**",
-                "story_mode" => "**ملخص سطر واحد (Story Mode Draft):**",
+                "explain_term" => $"**تعريف المصطلح — {primaryTerm}:**",
+                "story_mode" => "**ملخص سطر واحد:**",
                 "example" => "**شرح مع مثال تطبيقي:**",
                 _ => "**الشرح المبسط للفقرة:**"
             };
@@ -181,7 +181,7 @@ public sealed partial class MockAiServiceClient : IAiServiceClient
 
             explanation =
                 $"""
-                **Concept Explanation (`{primaryTerm}` — Page {request.PageNumber}):**
+                **Concept Explanation — {primaryTerm} (Page {request.PageNumber}):**
                 This passage under **{request.Heading ?? $"Page {request.PageNumber}"}** introduces **{primaryTerm}** and connects it to the surrounding lecture topic.
 
                 - **Key terms preserved:** {termsLine}

@@ -27,7 +27,7 @@ function normalizeColor(color?: string | null): HighlightColorKey {
   }
 }
 
-export function extractFirstSentence(content: string, maxLength = 220): string {
+export function extractFirstSentence(content: string, maxLength = 340): string {
   const trimmed = content.trim();
   if (!trimmed) return '';
 

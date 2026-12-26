@@ -99,7 +99,7 @@ export function Sidebar({
 
   return (
     <aside
-      className="w-72 shrink-0 border-r flex flex-col h-screen select-none"
+      className="w-64 shrink-0 border-r flex flex-col h-screen select-none"
       style={{
         backgroundColor: 'var(--bg-sidebar)',
         borderColor: 'var(--border-subtle)',
